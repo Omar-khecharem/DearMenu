@@ -1,0 +1,11 @@
+RewriteEngine On
+
+# Force HTTPS
+RewriteCond %{HTTPS} off
+RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# DearMenu public menu: dearmenu.com/{slug}[?table=N]
+# Excludes real directories & files so assets still load
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^([a-z0-9]+(?:-[a-z0-9]+)*)/?$  public_menu.php?slug=$1 [L,QSA]

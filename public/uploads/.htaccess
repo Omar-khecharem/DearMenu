@@ -1,0 +1,4 @@
+# Allow image files
+<FilesMatch "\.(jpg|jpeg|png|webp|gif)$">
+    Require all granted
+</FilesMatch>

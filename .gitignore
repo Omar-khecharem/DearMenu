@@ -1,0 +1,42 @@
+# ── OS ──
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+
+# ── IDE ──
+.vscode/
+.idea/
+*.sublime-*
+nbproject/
+
+# ── Dependencies ──
+vendor/
+node_modules/
+composer.lock
+
+# ── Environment ──
+.env
+.env.*
+!.env.example
+
+# ── Uploads (user-generated content) ──
+public/uploads/logo/*
+public/uploads/menu/*
+!public/uploads/logo/.gitkeep
+!public/uploads/menu/.gitkeep
+!public/uploads/logo/.htaccess
+!public/uploads/menu/.htaccess
+!public/uploads/.htaccess
+
+# ── Logs ──
+*.log
+logs/
+
+# ── PHP ──
+*.phar
+
+# ── Sensitive files ──
+hash.txt

@@ -1,0 +1,402 @@
+<?php declare(strict_types=1);
+/**
+ * DearMenu – POS (Point of Sale) – Staff Order Panel
+ * PHP 8.2 + PDO + Tailwind CSS 3.x
+ */
+session_start();
+require_once __DIR__ . '/config/database.php';
+
+if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
+
+$db = Database::getInstance();
+$restaurant = $db->fetchOne('SELECT * FROM restaurants WHERE user_id = :uid LIMIT 1', ['uid' => (int)$_SESSION['user_id']]);
+if (!$restaurant) { header('Location: register_step1.php'); exit; }
+
+$rid   = (int)$restaurant['id'];
+$sym   = $restaurant['currency_symbol'] ?? '₹';
+$phone = preg_replace('/[^\d]/', '', $restaurant['phone_number'] ?? '');
+$channel = $restaurant['order_channel'] ?? 'whatsapp';
+
+$themeMap = ['forest'=>'#046A38','terracotta'=>'#C85A32','charcoal'=>'#2B2B2B','wine'=>'#722F37','ocean'=>'#1D5D9B','amber'=>'#C68B59'];
+$themeHex = $themeMap[$restaurant['theme_color']] ?? '#722F37';
+
+$placeLabels = ['cafe'=>'CAFE','restaurant'=>'RESTAURANT','hotel'=>'HOTEL','bar'=>'BAR','ice_cream'=>'ICE CREAM','juice_corner'=>'JUICE CORNER'];
+$placeLabel  = $placeLabels[$restaurant['place_type']] ?? 'RESTAURANT';
+
+$categories = $db->fetchAll('SELECT id, name FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC', ['rid'=>$rid]);
+$items      = $db->fetchAll('SELECT id, category_id, name, portion_info, price, is_veg, is_available, image_url FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, id ASC', ['rid'=>$rid]);
+$grouped    = [];
+foreach ($items as $item) { $grouped[$item['category_id']][] = $item; }
+
+$totalItems  = count($items);
+$totalCats   = count($categories);
+$activeNav   = 'POS';
+
+$waBase = $channel === 'telegram' ? 'https://t.me/' . ltrim($phone,'0') : 'https://wa.me/' . $phone;
+
+// ── AJAX: Create order from POS ──
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'create_order') {
+    header('Content-Type: application/json');
+    $itemsJson = $_POST['items'] ?? '[]';
+    $total = (float)($_POST['total'] ?? 0);
+    $itemsData = json_decode($itemsJson, true);
+    if (!is_array($itemsData) || empty($itemsData)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'No items']);
+        exit;
+    }
+    $db->query(
+        'INSERT INTO orders (restaurant_id, items, total, status) VALUES (:rid, :items, :total, "pending")',
+        ['rid' => $rid, 'items' => $itemsJson, 'total' => $total]
+    );
+    $orderId = $db->lastInsertId();
+    echo json_encode(['ok' => true, 'order_id' => (int)$orderId]);
+    exit;
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DearMenu – POS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = { theme: { extend: { fontFamily: { sans: ['"Inter"','system-ui','sans-serif'] } } } }
+    </script>
+    <style>
+        *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+        html,body { height:100%; overflow:hidden; font-family:'Inter',system-ui,sans-serif; }
+        .hide-scroll::-webkit-scrollbar{width:0} .hide-scroll{-ms-overflow-style:none;scrollbar-width:none}
+        .nav-item.active{background:#F3F4F6;color:#111827;font-weight:600}
+        .sidebar-overlay{opacity:0;pointer-events:none;transition:opacity .3s}
+        .sidebar-overlay.open{opacity:1;pointer-events:auto}
+        .sidebar-mobile{transform:translateX(-100%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
+        .sidebar-mobile.open{transform:translateX(0)}
+        .pos-item{transition:all .12s}
+        .pos-item:active{transform:scale(.96)}
+        .cart-drawer{transform:translateY(100%);transition:transform .3s cubic-bezier(.32,.72,0,1)}
+        .cart-drawer.open{transform:translateY(0)}
+    </style>
+</head>
+<body class="bg-gray-50">
+
+<div class="flex h-screen">
+
+    <!-- ═══ SIDEBAR DESKTOP ═══ -->
+    <aside class="hidden lg:flex w-64 bg-white border-r border-gray-200 h-screen flex-shrink-0 flex-col">
+        <div class="px-6 py-5 border-b border-gray-100 flex-shrink-0">
+            <a href="/live-preview" class="flex items-center gap-2">
+                <svg class="w-7 h-7 text-gray-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 2v20"/><path stroke-linecap="round" stroke-linejoin="round" d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>
+                <span class="text-xl font-bold text-gray-900 tracking-tight">DearMenu</span>
+            </a>
+        </div>
+        <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto hide-scroll">
+            <?php
+            $navItems = [
+                ['icon'=>'M4 6h16M4 12h16M4 18h7','label'=>'Menu Builder','url'=>'/menu-builder'],
+                ['icon'=>'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2','label'=>'POS','url'=>'/pos'],
+                ['icon'=>'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01','label'=>'Orders','url'=>'/orders'],
+                ['icon'=>'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z','label'=>'Live Preview','url'=>'/live-preview'],
+                ['icon'=>'M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1zm12 0h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1zM5 20h2a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1z','label'=>'QR Code','url'=>'/qr-codes'],
+                ['icon'=>'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z','label'=>'Settings','url'=>'/settings'],
+            ];
+            foreach ($navItems as $item): $isActive = $item['label']==='POS'; ?>
+                <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
+                    <?= $item['label'] ?>
+                    <?php if ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
+                </a>
+            <?php endforeach; ?>
+        </nav>
+        <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0"><?= strtoupper(substr($restaurant['name'],0,1)) ?></div>
+                <div class="min-w-0"><p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'],ENT_QUOTES,'UTF-8') ?></p><p class="text-xs text-gray-400 truncate"><?= $placeLabel ?></p></div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- ═══ SIDEBAR MOBILE ═══ -->
+    <div id="sidebar-overlay" class="sidebar-overlay fixed inset-0 bg-black/40 z-40 lg:hidden" onclick="toggleSidebar()"></div>
+    <aside id="sidebar-mobile" class="sidebar-mobile fixed top-0 left-0 w-72 h-full bg-white z-50 lg:hidden flex flex-col shadow-xl">
+        <div class="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
+            <a href="/live-preview" class="flex items-center gap-2">
+                <svg class="w-7 h-7 text-gray-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 2v20"/><path stroke-linecap="round" stroke-linejoin="round" d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>
+                <span class="text-xl font-bold text-gray-900">DearMenu</span>
+            </a>
+            <button onclick="toggleSidebar()" class="p-2 rounded-lg hover:bg-gray-100"><svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+        </div>
+        <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto hide-scroll">
+            <?php foreach ($navItems as $item): $isActive = $item['label']==='POS'; ?>
+                <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
+                    <?= $item['label'] ?>
+                </a>
+            <?php endforeach; ?>
+        </nav>
+        <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0"><?= strtoupper(substr($restaurant['name'],0,1)) ?></div>
+                <div class="min-w-0"><p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'],ENT_QUOTES,'UTF-8') ?></p></div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- ═══ MAIN ═══ -->
+    <main class="flex-1 flex flex-col h-screen overflow-hidden">
+
+        <!-- Header -->
+        <header class="bg-white border-b border-gray-200 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between flex-shrink-0 h-14 sm:h-16">
+            <div class="flex items-center gap-3">
+                <button onclick="toggleSidebar()" class="lg:hidden p-2 -ml-2 rounded-lg hover:bg-gray-100">
+                    <svg class="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                </button>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold text-gray-900">Point of Sale</h1>
+                    <p class="text-[11px] sm:text-xs text-gray-500"><?= $placeLabel ?> · <?= $totalItems ?> items</p>
+                </div>
+            </div>
+            <button id="pos-cart-toggle" class="relative p-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 transition">
+                <svg class="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-8 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+                <span id="pos-badge" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center hidden px-1">0</span>
+            </button>
+        </header>
+
+        <!-- Content: split view -->
+        <div class="flex-1 flex overflow-hidden">
+
+            <!-- LEFT: Menu Grid -->
+            <div class="flex-1 flex flex-col overflow-hidden">
+
+                <!-- Category filter -->
+                <div class="bg-white border-b border-gray-100 px-4 sm:px-6 py-2.5 flex gap-2 overflow-x-auto hide-scroll flex-shrink-0">
+                    <button data-pos-cat="all" class="pos-cat-pill flex-none px-4 py-2 rounded-full text-xs font-bold bg-gray-900 text-white transition">All</button>
+                    <?php foreach ($categories as $cat): ?>
+                        <?php if (empty($grouped[$cat['id']])) continue; ?>
+                        <button data-pos-cat="<?= $cat['id'] ?>" class="pos-cat-pill flex-none px-4 py-2 rounded-full text-xs font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 transition">
+                            <?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?>
+                        </button>
+                    <?php endforeach; ?>
+                </div>
+
+                <!-- Items grid -->
+                <div id="pos-items" class="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6">
+                    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-3">
+                        <?php foreach ($items as $item): ?>
+                            <div class="pos-item bg-white rounded-2xl border border-gray-100 cursor-pointer hover:shadow-md hover:border-gray-200 transition-all flex flex-col overflow-hidden"
+                                 data-pid="<?= $item['id'] ?>" data-pname="<?= htmlspecialchars($item['name'],ENT_QUOTES,'UTF-8') ?>" data-pprice="<?= (float)$item['price'] ?>" data-pveg="<?= $item['is_veg']?'1':'0' ?>" data-pcat="<?= $item['category_id'] ?>">
+                                <?php if (!empty($item['image_url'])): ?>
+                                    <div class="w-full aspect-square overflow-hidden bg-gray-50">
+                                        <img src="<?= htmlspecialchars($item['image_url'],ENT_QUOTES,'UTF-8') ?>" alt="" class="w-full h-full object-cover" loading="lazy">
+                                    </div>
+                                <?php else: ?>
+                                    <div class="w-full aspect-square overflow-hidden flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100">
+                                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/>
+                                            <line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/>
+                                        </svg>
+                                    </div>
+                                <?php endif; ?>
+                                <div class="p-2.5 sm:p-3 flex flex-col flex-1">
+                                    <p class="text-xs sm:text-sm font-bold text-gray-900 leading-tight truncate mb-1"><?= htmlspecialchars($item['name'],ENT_QUOTES,'UTF-8') ?></p>
+                                    <?php if (!empty($item['portion_info'])): ?>
+                                        <p class="text-[10px] text-gray-400 mb-2 truncate"><?= htmlspecialchars($item['portion_info'],ENT_QUOTES,'UTF-8') ?></p>
+                                    <?php endif; ?>
+                                    <div class="mt-auto pt-1 flex items-center justify-between">
+                                        <span class="text-sm sm:text-base font-extrabold" style="color:<?= $themeHex ?>"><?= $sym ?><?= number_format((float)$item['price'],0) ?></span>
+                                        <span class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-white text-lg font-bold transition" style="background:<?= $themeHex ?>;box-shadow:0 2px 8px <?= $themeHex ?>40">+</span>
+                                    </div>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT: Order Panel (desktop) / Drawer (mobile) -->
+            <!-- Desktop panel -->
+            <div id="pos-desktop-panel" class="hidden lg:flex w-[380px] xl:w-[420px] bg-white border-l border-gray-200 flex-col h-full flex-shrink-0 overflow-hidden">
+                <?php include __DIR__ . '/_pos_order_panel.php'; ?>
+            </div>
+        </div>
+    </main>
+
+    <!-- ═══ MOBILE CART DRAWER ═══ -->
+    <div id="pos-mobile-drawer" class="cart-drawer fixed bottom-0 left-0 right-0 z-50 bg-white rounded-t-3xl shadow-2xl border-t border-gray-200 lg:hidden" style="max-height:75vh">
+        <div class="p-4 pb-6">
+            <div class="w-10 h-1 rounded-full bg-gray-300 mx-auto mb-4"></div>
+            <?php include __DIR__ . '/_pos_order_panel.php'; ?>
+        </div>
+    </div>
+
+</div>
+
+<style>
+    .veg{width:13px;height:13px;border:1.5px solid #22C55E;border-radius:3px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    .veg i{width:6px;height:6px;background:#22C55E;border-radius:50%;display:block}
+    .nonveg{width:13px;height:13px;border:1.5px solid #EF4444;border-radius:3px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    .nonveg i{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:7px solid #EF4444;margin-top:-1px}
+    .pos-item.pulse{animation:posPulse .3s ease}
+    @keyframes posPulse{0%{transform:scale(1)}50%{transform:scale(.92)}100%{transform:scale(1)}}
+    .order-line{animation:slideIn .2s ease}
+    @keyframes slideIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+    .cart-drawer{transform:translateY(100%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
+    .cart-drawer.open{transform:translateY(0)}
+    .hide-scroll::-webkit-scrollbar{width:0} .hide-scroll{-ms-overflow-style:none;scrollbar-width:none}
+</style>
+
+<script>
+(() => {
+    'use strict';
+    const SYM = <?= json_encode($sym) ?>;
+    const THEME = <?= json_encode($themeHex) ?>;
+    const WA_BASE = <?= json_encode($waBase) ?>;
+    const REST_NAME = <?= json_encode($restaurant['name']) ?>;
+    const CHANNEL = <?= json_encode($channel) ?>;
+
+    const cart = {};
+    const posItems = document.getElementById('pos-items');
+    const badge = document.getElementById('pos-badge');
+    const mobileDrawer = document.getElementById('pos-mobile-drawer');
+
+    // ── Add item ──────────────────────────────
+    posItems.addEventListener('click', e => {
+        const card = e.target.closest('[data-pid]');
+        if (!card) return;
+        const id = card.dataset.pid, name = card.dataset.pname, price = parseFloat(card.dataset.pprice);
+        if (cart[id]) { cart[id].qty++; } else { cart[id] = { name, price, qty: 1 }; }
+        card.classList.add('pulse');
+        setTimeout(() => card.classList.remove('pulse'), 300);
+        renderOrder();
+    });
+
+    // ── Category filter ───────────────────────
+    document.querySelectorAll('.pos-cat-pill').forEach(pill => {
+        pill.addEventListener('click', () => {
+            document.querySelectorAll('.pos-cat-pill').forEach(p => { p.classList.remove('bg-gray-900','text-white'); p.classList.add('bg-gray-100','text-gray-600'); });
+            pill.classList.add('bg-gray-900','text-white');
+            pill.classList.remove('bg-gray-100','text-gray-600');
+            const cat = pill.dataset.posCat;
+            posItems.querySelectorAll('[data-pid]').forEach(item => {
+                item.parentElement.style.display = (cat === 'all' || item.dataset.pcat === cat) ? '' : 'none';
+            });
+        });
+    });
+
+    // ── Render order ──────────────────────────
+    function renderOrder() {
+        const entries = Object.values(cart);
+        const totalQty = entries.reduce((s,i) => s+i.qty, 0);
+        const totalPrice = entries.reduce((s,i) => s+i.price*i.qty, 0);
+
+        // Badge
+        if (totalQty > 0) { badge.textContent = totalQty; badge.classList.remove('hidden'); }
+        else { badge.classList.add('hidden'); }
+
+        // Lines (both desktop & mobile)
+        document.querySelectorAll('.pos-order-lines').forEach(lines => {
+            if (entries.length === 0) {
+                lines.innerHTML = '<div class="text-center py-12 text-gray-300"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" stroke-width="1" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-8 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg><p class="text-sm font-medium">No items yet</p><p class="text-xs mt-1">Tap a menu item to add</p></div>';
+            } else {
+                lines.innerHTML = entries.map(i => `
+                    <div class="order-line flex items-center gap-3 py-2.5 border-b border-gray-50 last:border-0" data-oid="${i.name}">
+                        <div class="flex-1 min-w-0">
+                            <p class="text-sm font-semibold text-gray-900 truncate">${i.name}</p>
+                            <p class="text-xs text-gray-400">${SYM}${i.price.toFixed(0)} each</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" data-odec="${i.name}" class="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-600 font-bold text-sm hover:bg-gray-200 transition">&minus;</button>
+                            <span class="text-sm font-bold min-w-[20px] text-center">${i.qty}</span>
+                            <button type="button" data-oinc="${i.name}" class="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-sm transition" style="background:${THEME}">+</button>
+                        </div>
+                        <span class="text-sm font-extrabold min-w-[50px] text-right" style="color:${THEME}">${SYM}${(i.price*i.qty).toFixed(0)}</span>
+                    </div>
+                `).join('');
+            }
+        });
+
+        // Totals
+        document.querySelectorAll('.pos-total-qty').forEach(el => el.textContent = totalQty);
+        document.querySelectorAll('.pos-total-price').forEach(el => el.textContent = SYM + totalPrice.toFixed(0));
+
+        // Order button enable/disable
+        const hasItems = entries.length > 0;
+        document.querySelectorAll('.pos-send-btn').forEach(btn => {
+            btn.style.opacity = hasItems ? '1' : '0.5';
+            btn.style.pointerEvents = hasItems ? 'auto' : 'none';
+        });
+    }
+
+    // ── Qty controls (event delegation) ──────
+    document.addEventListener('click', e => {
+        const inc = e.target.closest('[data-oinc]');
+        const dec = e.target.closest('[data-odec]');
+        if (!inc && !dec) return;
+        const name = (inc || dec).dataset.oinc || (inc || dec).dataset.odec;
+        if (!cart[name]) return;
+        if (inc) { cart[name].qty++; }
+        else { cart[name].qty--; if (cart[name].qty <= 0) delete cart[name]; }
+        renderOrder();
+    });
+
+    // ── Send order ────────────────────────────
+    document.addEventListener('click', e => {
+        const btn = e.target.closest('.pos-send-btn');
+        if (!btn) return;
+        const entries = Object.values(cart);
+        if (!entries.length) return;
+        const total = entries.reduce((s,i) => s+i.price*i.qty, 0);
+
+        btn.disabled = true;
+        btn.style.opacity = '0.5';
+
+        const fd = new FormData();
+        fd.append('action', 'create_order');
+        fd.append('items', JSON.stringify(entries.map(i => ({name:i.name, price:i.price, qty:i.qty}))));
+        fd.append('total', total.toFixed(2));
+
+        fetch('', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(d => {
+                if (d.ok) {
+                    let msg = `*POS Order – ${REST_NAME}*\n`;
+                    msg += `_____________________\n\n`;
+                    entries.forEach(i => { msg += `${i.qty}x  ${i.name}   ${SYM}${(i.price*i.qty).toFixed(0)}\n`; });
+                    msg += `_____________________\n`;
+                    msg += `*Total: ${SYM}${total.toFixed(0)}*\n`;
+                    window.open(WA_BASE + '?text=' + encodeURIComponent(msg), '_blank');
+                }
+                Object.keys(cart).forEach(k => delete cart[k]);
+                renderOrder();
+                if (mobileDrawer) mobileDrawer.classList.remove('open');
+            });
+    });
+
+    // ── Clear button ──────────────────────────
+    document.addEventListener('click', e => {
+        if (!e.target.closest('.pos-clear-btn')) return;
+        Object.keys(cart).forEach(k => delete cart[k]);
+        renderOrder();
+    });
+
+    // ── Mobile drawer toggle ──────────────────
+    const posCartToggle = document.getElementById('pos-cart-toggle');
+    if (posCartToggle) {
+        posCartToggle.addEventListener('click', () => { mobileDrawer.classList.toggle('open'); });
+    }
+
+    // ── Init ──────────────────────────────────
+    renderOrder();
+})();
+</script>
+
+<script>
+function toggleSidebar() {
+    document.getElementById('sidebar-overlay').classList.toggle('open');
+    document.getElementById('sidebar-mobile').classList.toggle('open');
+}
+</script>
+
+</body>
+</html>

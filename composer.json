@@ -1,0 +1,26 @@
+{
+    "name": "dearmenu/dearmenu",
+    "description": "DearMenu – SaaS QR Menu Platform",
+    "type": "project",
+    "license": "proprietary",
+    "minimum-stability": "stable",
+    "require": {
+        "php": ">=8.2",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "ext-mbstring": "*",
+        "ext-json": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "DearMenu\\": "src/"
+        },
+        "files": [
+            "src/Shared/Helpers/Security.php"
+        ]
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}
