@@ -38,36 +38,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add_category') {
+        header('Content-Type: application/json');
         $name = trim($_POST['category_name'] ?? '');
         if ($name !== '') {
             $maxSort = $db->fetchOne('SELECT COALESCE(MAX(sort_order),0)+1 AS next FROM categories WHERE restaurant_id=:r', ['r'=>$rid]);
             $newId = $db->insert('INSERT INTO categories (restaurant_id, name, sort_order) VALUES (:r,:n,:s)', [
                 'r'=>$rid, 'n'=>htmlspecialchars($name, ENT_QUOTES, 'UTF-8'), 's'=>(int)$maxSort['next']
             ]);
-            if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) || str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json')) {
-                header('Content-Type: application/json');
-                echo json_encode(['ok'=>true, 'id'=>(int)$newId, 'name'=>$name]);
-                exit;
-            }
-            $success = 'Category "' . htmlspecialchars($name) . '" added.';
+            echo json_encode(['ok'=>true, 'id'=>(int)$newId, 'name'=>$name]);
         } else {
-            $error = 'Category name is required.';
+            echo json_encode(['ok'=>false, 'err'=>'Category name is required.']);
         }
+        exit;
     }
 
     if ($action === 'delete_category') {
+        header('Content-Type: application/json');
         $catId = (int)($_POST['category_id'] ?? 0);
         $db->execute('DELETE FROM menu_items WHERE category_id=:c AND restaurant_id=:r', ['c'=>$catId, 'r'=>$rid]);
         $db->execute('DELETE FROM categories WHERE id=:c AND restaurant_id=:r', ['c'=>$catId, 'r'=>$rid]);
-        if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) || str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json')) {
-            header('Content-Type: application/json');
-            echo json_encode(['ok'=>true]);
-            exit;
-        }
-        $success = 'Category deleted.';
+        echo json_encode(['ok'=>true]);
+        exit;
     }
 
     if ($action === 'add_item') {
+        header('Content-Type: application/json');
         $catId   = (int)($_POST['item_category'] ?? 0);
         $name    = trim($_POST['item_name'] ?? '');
         $portion = trim($_POST['item_portion'] ?? '');
@@ -80,36 +75,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ['c'=>$catId, 'r'=>$rid, 'n'=>htmlspecialchars($name, ENT_QUOTES, 'UTF-8'),
                  'p'=>htmlspecialchars($portion, ENT_QUOTES, 'UTF-8'), 'pr'=>$price, 'v'=>$isVeg]
             );
-            if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) || !empty($_SERVER['HTTP_ACCEPT']) && str_contains($_SERVER['HTTP_ACCEPT'], 'application/json')) {
-                header('Content-Type: application/json');
-                echo json_encode(['ok'=>true, 'id'=>$newId, 'name'=>$name, 'portion'=>$portion, 'price'=>$price, 'veg'=>$isVeg]);
-                exit;
-            }
-            $success = 'Item "' . htmlspecialchars($name) . '" added.';
+            echo json_encode(['ok'=>true, 'id'=>$newId, 'category_id'=>$catId, 'name'=>$name, 'portion'=>$portion, 'price'=>$price, 'veg'=>$isVeg]);
         } else {
-            $error = 'Fill all item fields (category, name, price).';
+            echo json_encode(['ok'=>false, 'err'=>'Fill all item fields (category, name, price).']);
         }
+        exit;
     }
 
     if ($action === 'toggle_available') {
+        header('Content-Type: application/json');
         $itemId = (int)($_POST['item_id'] ?? 0);
         $db->execute('UPDATE menu_items SET is_available = NOT is_available WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
-        if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) || str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json')) {
-            header('Content-Type: application/json');
-            echo json_encode(['ok'=>true]);
-            exit;
-        }
+        $item = $db->fetchOne('SELECT is_available FROM menu_items WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        echo json_encode(['ok'=>true, 'is_available'=>(int)($item['is_available'] ?? 0)]);
+        exit;
     }
 
     if ($action === 'delete_item') {
+        header('Content-Type: application/json');
         $itemId = (int)($_POST['item_id'] ?? 0);
         $db->execute('DELETE FROM menu_items WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
-        if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) || str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json')) {
-            header('Content-Type: application/json');
-            echo json_encode(['ok'=>true]);
-            exit;
-        }
-        $success = 'Item deleted.';
+        echo json_encode(['ok'=>true]);
+        exit;
     }
 
     if ($action === 'upload_image') {
@@ -355,7 +342,7 @@ $navItems = [
                             <?php endif; ?>
 
                             <?php foreach ($catItems as $item): ?>
-                                <div class="flex items-center justify-between px-4 sm:px-5 py-3 hover:bg-gray-50/50 transition group" id="item-row-<?= $item['id'] ?>">
+                                <div class="flex items-center justify-between px-4 sm:px-5 py-3 hover:bg-gray-50/50 transition group <?= !$item['is_available'] ? 'opacity-40' : '' ?>" id="item-row-<?= $item['id'] ?>">
                                     <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                                         <?php if (!empty($item['image_url'])): ?>
                                             <img src="<?= htmlspecialchars($item['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover flex-shrink-0 border border-gray-100" loading="lazy">
@@ -372,7 +359,7 @@ $navItems = [
                                         <button onclick="toggleAvail(<?= $item['id'] ?>,this)" class="w-8 h-[18px] sm:w-9 sm:h-5 rounded-full transition <?= $item['is_available'] ? 'bg-green-500' : 'bg-gray-300' ?>" title="<?= $item['is_available'] ? 'Available' : 'Unavailable' ?>">
                                             <span class="block w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white shadow-sm transition" style="transform:translateX(<?= $item['is_available'] ? '14px' : '2px' ?>)"></span>
                                         </button>
-                                        <button onclick='openEditItem(<?= json_encode($item) ?>)' class="text-gray-400 hover:text-gray-700 transition opacity-0 group-hover:opacity-100" title="Edit">
+                                        <button onclick='openEditItem(ITEM_DATA[<?= $item['id'] ?>])' class="text-gray-400 hover:text-gray-700 transition opacity-0 group-hover:opacity-100" title="Edit">
                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                                         </button>
                                         <button onclick="deleteItem(<?= $item['id'] ?>,<?= $item['category_id'] ?>)" class="text-gray-400 hover:text-red-500 transition opacity-0 group-hover:opacity-100" title="Delete">
@@ -401,9 +388,9 @@ $navItems = [
                                 <span class="text-[6px] tracking-widest uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
                             </div>
                             <div class="flex items-center gap-2">
-                                <div class="w-11 h-11 rounded-[14px] bg-white/20 backdrop-blur-sm border border-white/25 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                                <div class="w-11 h-11 rounded-[14px] flex items-center justify-center flex-shrink-0 overflow-hidden">
                                     <?php if (!empty($restaurant['logo_url'])): ?>
-                                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-contain">
                                     <?php else: ?>
                                         <span class="text-base font-bold text-white"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></span>
                                     <?php endif; ?>
@@ -440,7 +427,7 @@ $navItems = [
                                         <span class="text-[5px] font-bold px-1.5 py-0.5 rounded-full" style="background:<?= $themeHex ?>12; color:<?= $themeHex ?>"><?= count($ci) ?></span>
                                     </div>
                                     <?php foreach ($ci as $it): ?>
-                                        <div class="ph-card flex gap-2.5 p-2 rounded-xl bg-white border border-gray-100 mb-1.5" id="ph-item-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>">
+                                        <div class="ph-card flex gap-2.5 p-2 rounded-xl bg-white border border-gray-100 mb-1.5 <?= !$it['is_available'] ? 'hidden' : '' ?>" id="ph-item-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>">
                                             <div class="w-[60px] h-[60px] rounded-xl overflow-hidden flex-shrink-0 bg-gray-50">
                                                 <?php if (!empty($it['image_url'])): ?>
                                                     <img src="<?= htmlspecialchars($it['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover" loading="lazy">
@@ -489,7 +476,7 @@ $navItems = [
                     <p class="text-[10px] tracking-widest opacity-80 text-white uppercase font-semibold"><?= $placeLabel ?></p>
                     <div class="flex items-center gap-3 mt-1">
                         <?php if (!empty($restaurant['logo_url'])): ?>
-                            <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-12 h-12 rounded-[14px] object-cover flex-shrink-0 border border-white/25">
+                            <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-12 h-12 rounded-[14px] object-contain flex-shrink-0">
                         <?php endif; ?>
                         <div class="min-w-0">
                             <h2 class="text-[15px] font-bold text-white leading-tight truncate" style="font-family:'DM Serif Display',Georgia,serif"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></h2>
@@ -513,7 +500,7 @@ $navItems = [
                                 <span class="text-[6px] font-bold px-1.5 py-0.5 rounded-full" style="background:<?= $themeHex ?>12; color:<?= $themeHex ?>"><?= count($ci) ?></span>
                             </div>
                             <?php foreach ($ci as $it): ?>
-                                <div class="ph-card flex gap-3 p-2.5 rounded-xl bg-white border border-gray-100 mb-2" id="ph-item-m-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>">
+                                <div class="ph-card flex gap-3 p-2.5 rounded-xl bg-white border border-gray-100 mb-2 <?= !$it['is_available'] ? 'hidden' : '' ?>" id="ph-item-m-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>">
                                     <div class="w-[72px] h-[72px] rounded-xl overflow-hidden flex-shrink-0 bg-gray-50">
                                         <?php if (!empty($it['image_url'])): ?>
                                             <img src="<?= htmlspecialchars($it['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover" loading="lazy">
@@ -673,6 +660,10 @@ const PLACE_LABEL = <?= json_encode($placeLabel) ?>;
 const LOGO_URL = <?= json_encode($restaurant['logo_url'] ?? '') ?>;
 const ADDR = <?= json_encode($restaurant['address']) ?>;
 const PROMO = <?= json_encode($promo) ?>;
+const ITEM_DATA = {};
+<?php foreach ($items as $it): ?>
+ITEM_DATA[<?= (int)$it['id'] ?>] = <?= json_encode($it, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
+<?php endforeach; ?>
 
 function toggleSidebar() {
     document.getElementById('sidebar-overlay').classList.toggle('open');
@@ -901,6 +892,8 @@ async function submitAddItem(e) {
             const imgR = await uploadItemImage(d.id, file);
             if (imgR.ok) d.image_url = imgR.url;
         }
+        // Add to item data map
+        ITEM_DATA[d.id] = {id:d.id, category_id:Number(d.category_id), restaurant_id:0, name:d.name, portion_info:d.portion||'', price:Number(d.price), is_veg:d.veg, is_available:1, image_url:d.image_url||null};
         closeModal('add-item');
         // Add to builder list
         const list = document.getElementById('items-list-'+d.category_id);
@@ -930,7 +923,7 @@ function newItemRowHTML(d) {
         <div class="flex items-center gap-2 sm:gap-3 flex-none">
             <span class="text-xs sm:text-sm font-bold whitespace-nowrap" style="color:${THEME}" id="item-price-${d.id}">${SYM}${Number(d.price).toFixed(0)}</span>
             <button onclick="toggleAvail(${d.id},this)" class="w-8 h-[18px] sm:w-9 sm:h-5 rounded-full bg-green-500 transition" title="Available"><span class="block w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white shadow-sm transition" style="transform:translateX(14px)"></span></button>
-            <button onclick='openEditItem(${JSON.stringify(d).replace(/'/g,"&#39;")})' class="text-gray-400 hover:text-gray-700 transition opacity-0 group-hover:opacity-100" title="Edit"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg></button>
+            <button onclick='openEditItem(ITEM_DATA[${d.id}])' class="text-gray-400 hover:text-gray-700 transition opacity-0 group-hover:opacity-100" title="Edit"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg></button>
             <button onclick="deleteItem(${d.id},${d.category_id})" class="text-gray-400 hover:text-red-500 transition opacity-0 group-hover:opacity-100" title="Delete"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
         </div>
     </div>`;
@@ -973,6 +966,13 @@ async function submitEditItem(e) {
     const d = await postAJAX(fd);
     if (d.ok) {
         const id = fd.get('item_id');
+        // Update item data map
+        if (ITEM_DATA[id]) {
+            ITEM_DATA[id].name = d.name;
+            ITEM_DATA[id].portion_info = d.portion;
+            ITEM_DATA[id].price = Number(d.price);
+            ITEM_DATA[id].is_veg = d.veg;
+        }
         // Update builder row
         const n = document.getElementById('item-name-'+id); if(n) n.textContent = d.name;
         const p = document.getElementById('item-portion-'+id); if(p) p.textContent = d.portion;
@@ -986,6 +986,7 @@ async function submitEditItem(e) {
                     const vegEl = document.querySelector('#item-row-'+id+' .veg, #item-row-'+id+' .nonveg');
                     if (vegEl) { const img=document.createElement('img'); img.src=imgR.url; img.alt=''; img.className='w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover flex-shrink-0 border border-gray-100'; img.loading='lazy'; vegEl.replaceWith(img); }
                 }
+                if (ITEM_DATA[id]) ITEM_DATA[id].image_url = imgR.url;
                 d.image_url = imgR.url;
             }
         }
@@ -1009,6 +1010,7 @@ async function deleteItem(itemId, catId) {
         if (row) row.remove();
         removePreviewItem(itemId);
         updateCatCount(catId, -1);
+        delete ITEM_DATA[itemId];
         showToast('Item deleted');
     }
 }
@@ -1020,11 +1022,25 @@ async function toggleAvail(itemId, btn) {
     const fd = new FormData();
     fd.append('action','toggle_available'); fd.append('item_id', itemId);
     const d = await postAJAX(fd);
-    if (d.ok !== false) {
+    if (d.ok) {
         const dot = btn.querySelector('span');
-        const isOn = btn.classList.contains('bg-green-500');
-        if (isOn) { btn.classList.remove('bg-green-500'); btn.classList.add('bg-gray-300'); dot.style.transform='translateX(2px)'; }
-        else { btn.classList.remove('bg-gray-300'); btn.classList.add('bg-green-500'); dot.style.transform='translateX(14px)'; }
+        if (d.is_available) {
+            btn.classList.remove('bg-gray-300');
+            btn.classList.add('bg-green-500');
+            dot.style.transform = 'translateX(14px)';
+            btn.title = 'Available';
+        } else {
+            btn.classList.remove('bg-green-500');
+            btn.classList.add('bg-gray-300');
+            dot.style.transform = 'translateX(2px)';
+            btn.title = 'Unavailable';
+        }
+        const row = document.getElementById('item-row-' + itemId);
+        if (row) row.classList.toggle('opacity-40', !d.is_available);
+        ['ph-item-', 'ph-item-m-'].forEach(pfx => {
+            const el = document.getElementById(pfx + itemId);
+            if (el) el.classList.toggle('hidden', !d.is_available);
+        });
     }
 }
 

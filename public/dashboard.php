@@ -250,9 +250,9 @@ $activeNav = 'Live Preview';
                                 <span class="text-[7px] tracking-[0.12em] uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
                             </div>
                             <div class="flex items-center gap-2.5">
-                                <div class="w-11 h-11 rounded-[14px] bg-white/20 backdrop-blur-sm border border-white/25 flex items-center justify-center flex-shrink-0 shadow-[0_4px_16px_rgba(0,0,0,.15)] overflow-hidden">
+                                <div class="w-11 h-11 rounded-[14px] flex items-center justify-center flex-shrink-0 overflow-hidden">
                                     <?php if (!empty($restaurant['logo_url'])): ?>
-                                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-contain">
                                     <?php else: ?>
                                         <span class="text-lg font-serif text-white font-bold"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></span>
                                     <?php endif; ?>

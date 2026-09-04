@@ -19,7 +19,6 @@ $values = [
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Merge POST into values (preserve user input on error)
     foreach ($values as $k => $v) {
         $values[$k] = trim($_POST[$k] ?? $v);
     }
@@ -35,14 +34,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (empty($errors)) {
-        // Persist to session and advance
         $_SESSION['step1'] = $values;
         header('Location: register_step2.php');
         exit;
     }
 }
 
-// Restore previous values if navigating back
 $prev = $_SESSION['step1'] ?? null;
 if ($prev) {
     foreach ($values as $k => $v) {
@@ -57,49 +54,37 @@ if ($prev) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DearMenu – Tell us about your place</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        // Live toggle between WhatsApp / Telegram
-        document.addEventListener('DOMContentLoaded', () => {
-            const channelBtns = document.querySelectorAll('[data-channel]');
-            const phoneGroup  = document.getElementById('phone-group');
-
-            function sync() {
-                const active = document.querySelector('[data-channel].ring-2');
-                const val = active?.dataset.channel ?? 'whatsapp';
-                document.getElementById('order_channel').value = val;
-                phoneGroup.style.display = val === 'whatsapp' ? 'block' : 'none';
-            }
-            channelBtns.forEach(btn => {
-                btn.addEventListener('click', () => {
-                    channelBtns.forEach(b => { b.classList.remove('ring-2','ring-black'); });
-                    btn.classList.add('ring-2','ring-black');
-                    sync();
-                });
-            });
-            sync();
-        });
-    </script>
+    <style>
+        .input-focus { transition: border-color 0.15s, box-shadow 0.15s; }
+        .input-focus:focus { border-color: #111827; box-shadow: 0 0 0 3px rgba(17,24,39,0.08); }
+    </style>
 </head>
-<body class="min-h-screen bg-white">
+<body class="min-h-screen bg-[#F9FAFB]">
 
     <!-- ── Progress Header ────────────────────────── -->
-    <div class="sticky top-0 z-10 bg-white border-b border-gray-100">
-        <div class="max-w-lg mx-auto px-6 pt-5 pb-3">
-            <p class="text-xs font-medium text-gray-500 mb-2">Step 1 of 2</p>
+    <div class="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-gray-100">
+        <div class="max-w-lg mx-auto px-5 pt-5 pb-3">
+            <div class="flex items-center justify-between mb-2">
+                <p class="text-xs font-semibold text-gray-900">Step 1 of 2</p>
+                <a href="login.php" class="text-xs text-gray-400 hover:text-gray-600 transition">Already have an account?</a>
+            </div>
             <div class="w-full h-1 bg-gray-200 rounded-full overflow-hidden">
-                <div class="h-full bg-gray-900 rounded-full" style="width:50%"></div>
+                <div class="h-full bg-gray-900 rounded-full transition-all duration-500" style="width:50%"></div>
             </div>
         </div>
     </div>
 
     <!-- ── Form ───────────────────────────────────── -->
-    <form method="POST" action="" class="max-w-lg mx-auto px-6 pb-28">
+    <form method="POST" action="" class="max-w-lg mx-auto px-5 pb-32">
 
         <!-- Errors -->
         <?php if ($errors): ?>
-            <div class="mt-4 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+            <div class="mt-4 rounded-xl bg-red-50 border border-red-200 px-4 py-3">
                 <?php foreach ($errors as $e): ?>
-                    <p><?= htmlspecialchars($e, ENT_QUOTES, 'UTF-8') ?></p>
+                    <p class="text-sm text-red-600 flex items-start gap-2">
+                        <svg class="w-4 h-4 mt-0.5 flex-none" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.28 7.22a.75.75 0 00-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 101.06 1.06L10 11.06l1.72 1.72a.75.75 0 101.06-1.06L11.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L10 8.94 8.28 7.22z" clip-rule="evenodd"/></svg>
+                        <?= htmlspecialchars($e, ENT_QUOTES, 'UTF-8') ?>
+                    </p>
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
@@ -117,8 +102,7 @@ if ($prev) {
         <input id="restaurant_name" name="restaurant_name" type="text" required
                value="<?= htmlspecialchars($values['restaurant_name'], ENT_QUOTES, 'UTF-8') ?>"
                placeholder="e.g. Starbucks India"
-               class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
-                      focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent
+               class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
                       placeholder:text-gray-400 transition">
 
         <!-- ── Address ─────────────────────────────── -->
@@ -128,33 +112,28 @@ if ($prev) {
         <input id="address" name="address" type="text" required
                value="<?= htmlspecialchars($values['address'], ENT_QUOTES, 'UTF-8') ?>"
                placeholder="e.g. Phoenix Marketcity, Kurla, Mumbai"
-               class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
-                      focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent
+               class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
                       placeholder:text-gray-400 transition">
 
-        <!-- ── Country + Currency (2-col grid) ──────── -->
+        <!-- ── Country + Currency ───────────────────── -->
         <div class="mt-4 grid grid-cols-2 gap-3">
             <div>
                 <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="country">Country</label>
                 <select id="country" name="country"
-                        class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
-                               focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent
+                        class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
                                transition">
                     <?php
                     $countries = ['India','United States','United Kingdom','UAE','Canada','Australia','Germany','France','Singapore','Japan'];
                     foreach ($countries as $c):
                     ?>
-                        <option value="<?= $c ?>" <?= $values['country'] === $c ? 'selected' : '' ?>>
-                            <?= $c ?>
-                        </option>
+                        <option value="<?= $c ?>" <?= $values['country'] === $c ? 'selected' : '' ?>><?= $c ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
             <div>
                 <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="currency">Currency</label>
                 <select id="currency" name="currency"
-                        class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
-                               focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent
+                        class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
                                transition">
                     <?php
                     $currencies = [
@@ -170,9 +149,7 @@ if ($prev) {
                     ];
                     foreach ($currencies as $code => $label):
                     ?>
-                        <option value="<?= $code ?>" <?= $values['currency'] === $code ? 'selected' : '' ?>>
-                            <?= $label ?>
-                        </option>
+                        <option value="<?= $code ?>" <?= $values['currency'] === $code ? 'selected' : '' ?>><?= $label ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -183,8 +160,7 @@ if ($prev) {
             Menu language
         </label>
         <select id="language" name="language"
-                class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
-                       focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent
+                class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
                        transition">
             <?php
             $languages = [
@@ -199,17 +175,15 @@ if ($prev) {
             ];
             foreach ($languages as $code => $label):
             ?>
-                <option value="<?= $code ?>" <?= $values['language'] === $code ? 'selected' : '' ?>>
-                    <?= $label ?>
-                </option>
+                <option value="<?= $code ?>" <?= $values['language'] === $code ? 'selected' : '' ?>><?= $label ?></option>
             <?php endforeach; ?>
         </select>
+        <p class="mt-1 text-[11px] text-gray-400">Sets the default language guests see on your live menu. English is used unless changed.</p>
 
-        <!-- ── Order channel toggle ────────────────── -->
+        <!-- ── Order channel ───────────────────────── -->
         <label class="block mt-5 text-xs font-semibold text-gray-700 mb-2">Order bookings via</label>
         <input type="hidden" id="order_channel" name="order_channel" value="<?= $values['order_channel'] ?>">
         <div class="grid grid-cols-2 gap-3">
-            <!-- WhatsApp -->
             <button type="button" data-channel="whatsapp"
                     class="flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium
                            transition
@@ -221,8 +195,6 @@ if ($prev) {
                 </svg>
                 WhatsApp
             </button>
-
-            <!-- Telegram -->
             <button type="button" data-channel="telegram"
                     class="flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium
                            transition
@@ -236,7 +208,7 @@ if ($prev) {
             </button>
         </div>
 
-        <!-- ── Phone number (WhatsApp only) ────────── -->
+        <!-- ── Phone number ────────────────────────── -->
         <div id="phone-group">
             <label class="block mt-4 text-xs font-semibold text-gray-700 mb-1.5" for="phone_number">
                 WhatsApp number
@@ -244,18 +216,17 @@ if ($prev) {
             <input id="phone_number" name="phone_number" type="tel"
                    value="<?= htmlspecialchars($values['phone_number'], ENT_QUOTES, 'UTF-8') ?>"
                    placeholder="+91 98765 43210"
-                   class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
-                          focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent
+                   class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
                           placeholder:text-gray-400 transition">
-            <p class="mt-1 text-xs text-gray-400">No verification needed</p>
+            <p class="mt-1 text-[11px] text-gray-400">no verification needed</p>
         </div>
 
-        <!-- ── Navigation buttons (fixed at bottom) ── -->
-        <div class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100">
-            <div class="max-w-lg mx-auto px-6 py-4 flex items-center gap-3">
+        <!-- ── Nav buttons ─────────────────────────── -->
+        <div class="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-100">
+            <div class="max-w-lg mx-auto px-5 py-4 flex gap-3">
                 <a href="login.php"
-                   class="flex-none rounded-xl border border-gray-300 px-5 py-2.5 text-sm font-medium
-                          text-gray-700 hover:bg-gray-50 transition">
+                   class="flex-none rounded-xl border border-gray-300 px-5 py-3 text-sm font-medium
+                          text-gray-700 hover:bg-gray-50 active:scale-[0.98] transition-all">
                     Back
                 </a>
                 <button type="submit"
@@ -266,6 +237,30 @@ if ($prev) {
             </div>
         </div>
     </form>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const channelBtns = document.querySelectorAll('[data-channel]');
+        const phoneGroup  = document.getElementById('phone-group');
+        const channelInput = document.getElementById('order_channel');
+
+        function sync() {
+            const active = document.querySelector('[data-channel].bg-\\[\\#22C55E\\]');
+            const val = active?.dataset.channel ?? 'whatsapp';
+            channelInput.value = val;
+            phoneGroup.style.display = val === 'whatsapp' ? 'block' : 'none';
+        }
+        channelBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                channelBtns.forEach(b => { b.classList.remove('bg-[#22C55E]','text-white','ring-2','ring-black'); b.classList.add('border-gray-300','text-gray-700','bg-white'); });
+                btn.classList.add('bg-[#22C55E]','text-white','ring-2','ring-black');
+                btn.classList.remove('border-gray-300','text-gray-700','bg-white');
+                sync();
+            });
+        });
+        sync();
+    });
+    </script>
 
 </body>
 </html>

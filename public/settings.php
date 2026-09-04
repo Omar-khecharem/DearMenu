@@ -83,6 +83,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'uploa
     exit;
 }
 
+// ── AJAX: logo remove ──
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'remove_logo') {
+    header('Content-Type: application/json');
+    $db->query('UPDATE restaurants SET logo_url = NULL WHERE id = :id', ['id' => $restaurant['id']]);
+    echo json_encode(['ok' => true]);
+    exit;
+}
+
 // ── AJAX: theme_color update (must be before main POST + HTML) ──
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_theme') {
     header('Content-Type: application/json');
@@ -558,70 +566,82 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
     (() => {
         'use strict';
 
-        // ── Channel toggle ────────────────────────────
-        const channelInput = document.getElementById('order_channel_input');
-        document.querySelectorAll('.channel-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const val = btn.dataset.channelBtn;
-                channelInput.value = val;
-                document.querySelectorAll('.channel-btn').forEach(b => {
-                    b.classList.remove('bg-[#22C55E]','text-white','border-[#22C55E]');
-                    b.classList.add('border-gray-300','text-gray-700');
-                });
-                btn.classList.add('bg-[#22C55E]','text-white','border-[#22C55E]');
-                btn.classList.remove('border-gray-300','text-gray-700');
-            });
-        });
-
-        // ── Promo toggle ──────────────────────────────
-        const promoToggle = document.getElementById('promo-toggle');
-        const promoInput  = document.getElementById('promo_active_input');
-        const promoFields = document.getElementById('promo-fields');
-        promoToggle.addEventListener('click', () => {
-            const on = promoInput.value === '1';
-            promoInput.value = on ? '0' : '1';
-            promoToggle.classList.toggle('bg-[#22C55E]', !on);
-            promoToggle.classList.toggle('bg-gray-300', on);
-            promoToggle.querySelector('span').classList.toggle('translate-x-6', !on);
-            promoToggle.querySelector('span').classList.toggle('translate-x-1', on);
-            promoFields.classList.toggle('hidden', on);
-        });
-
-        // ── Theme color (AJAX) ────────────────────────
-        const themeGrid = document.getElementById('theme-grid');
-        themeGrid.addEventListener('click', e => {
-            const btn = e.target.closest('[data-theme]');
-            if (!btn) return;
-            const color = btn.dataset.theme;
-
-            fetch('/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: 'action=update_theme&theme_color=' + encodeURIComponent(color)
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data.ok) {
-                    document.querySelectorAll('.theme-btn').forEach(b => {
-                        b.classList.remove('border-gray-900','shadow-md');
-                        b.classList.add('border-gray-200');
-                    });
-                    btn.classList.add('border-gray-900','shadow-md');
-                    btn.classList.remove('border-gray-200');
-                    showToast('Theme updated');
-                }
-            });
-        });
-
-        // ── Toast ─────────────────────────────────────
-        let toastTimer;
+        var toastTimer;
         function showToast(msg) {
+            var el = document.getElementById('toast');
+            var msgEl = document.getElementById('toast-msg');
+            if (!el || !msgEl) return;
             clearTimeout(toastTimer);
-            document.getElementById('toast-msg').textContent = msg;
-            document.getElementById('toast').classList.add('show');
-            toastTimer = setTimeout(() => document.getElementById('toast').classList.remove('show'), 2500);
+            msgEl.textContent = msg;
+            el.classList.add('show');
+            toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 2500);
         }
 
+        var channelInput = document.getElementById('order_channel_input');
+        if (channelInput) {
+            document.querySelectorAll('.channel-btn').forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    var val = btn.dataset.channelBtn;
+                    channelInput.value = val;
+                    document.querySelectorAll('.channel-btn').forEach(function(b) {
+                        b.classList.remove('bg-[#22C55E]','text-white','border-[#22C55E]');
+                        b.classList.add('border-gray-300','text-gray-700');
+                    });
+                    btn.classList.add('bg-[#22C55E]','text-white','border-[#22C55E]');
+                    btn.classList.remove('border-gray-300','text-gray-700');
+                });
+            });
+        }
+
+        var promoToggle = document.getElementById('promo-toggle');
+        var promoInput  = document.getElementById('promo_active_input');
+        var promoFields = document.getElementById('promo-fields');
+        if (promoToggle && promoInput && promoFields) {
+            promoToggle.addEventListener('click', function() {
+                var on = promoInput.value === '1';
+                promoInput.value = on ? '0' : '1';
+                promoToggle.classList.toggle('bg-[#22C55E]', !on);
+                promoToggle.classList.toggle('bg-gray-300', on);
+                promoToggle.querySelector('span').classList.toggle('translate-x-6', !on);
+                promoToggle.querySelector('span').classList.toggle('translate-x-1', on);
+                promoFields.classList.toggle('hidden', on);
+            });
+        }
+
+        var themeGrid = document.getElementById('theme-grid');
+        if (themeGrid) {
+            themeGrid.addEventListener('click', function(e) {
+                var btn = e.target.closest('[data-theme]');
+                if (!btn) return;
+                var color = btn.dataset.theme;
+
+                document.querySelectorAll('.theme-btn').forEach(function(b) {
+                    b.classList.remove('border-gray-900','shadow-md');
+                    b.classList.add('border-gray-200');
+                });
+                btn.classList.add('border-gray-900','shadow-md');
+                btn.classList.remove('border-gray-200');
+
+                fetch('/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: 'action=update_theme&theme_color=' + encodeURIComponent(color)
+                })
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (data.ok) {
+                        showToast('Theme updated');
+                    } else {
+                        showToast('Failed to update');
+                    }
+                })
+                .catch(function() {
+                    showToast('Network error');
+                });
+            });
+        }
+
+    })();
     </script>
 
     <!-- Logo upload (standalone - not in IIFE) -->
@@ -701,6 +721,29 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
             logoPreview.classList.remove('border-gray-400','bg-gray-100');
             if (e.dataTransfer.files[0]) doUploadLogo(e.dataTransfer.files[0]);
         };
+
+        // Remove logo
+        var logoRemoveBtn = document.getElementById('logo-remove-btn');
+        if (logoRemoveBtn) {
+            logoRemoveBtn.onclick = function(e) {
+                e.preventDefault();
+                if (!confirm('Remove the restaurant logo?')) return;
+                var fd = new FormData();
+                fd.append('action', 'remove_logo');
+                fetch('/settings', { method: 'POST', body: fd })
+                    .then(function(r) { return r.json(); })
+                    .then(function(d) {
+                        if (d.ok) {
+                            logoPreview.innerHTML = '<div class="flex flex-col items-center gap-1"><svg class="w-8 h-8 text-gray-300" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z"/></svg><span class="text-[10px] text-gray-400 font-medium">Upload</span></div>';
+                            logoRemoveBtn.remove();
+                            var toast = document.getElementById('toast');
+                            document.getElementById('toast-msg').textContent = 'Logo removed';
+                            toast.classList.add('show');
+                            setTimeout(function() { toast.classList.remove('show'); }, 2500);
+                        }
+                    });
+            };
+        }
     });
     </script>
 

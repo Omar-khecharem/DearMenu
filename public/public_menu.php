@@ -292,10 +292,9 @@ $initial = mb_strtoupper(mb_substr($restaurant['name'], 0, 1), 'UTF-8');
         </div>
 
         <div class="flex items-center gap-4">
-            <div class="w-[68px] h-[68px] rounded-[22px] bg-white/20 backdrop-blur-sm border border-white/25
-                        flex items-center justify-center flex-shrink-0 shadow-[0_6px_24px_rgba(0,0,0,.18)] overflow-hidden">
+            <div class="w-[68px] h-[68px] rounded-[22px] flex items-center justify-center flex-shrink-0 overflow-hidden">
                 <?php if (!empty($restaurant['logo_url'])): ?>
-                    <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                    <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-contain">
                 <?php else: ?>
                     <span class="text-[28px] font-serif text-white font-bold"><?= $initial ?></span>
                 <?php endif; ?>
@@ -388,7 +387,7 @@ $initial = mb_strtoupper(mb_substr($restaurant['name'], 0, 1), 'UTF-8');
 <!-- ════════════════════════════════════════════════════════ -->
 <!-- MENU CONTENT                                             -->
 <!-- ════════════════════════════════════════════════════════ -->
-<main id="menu" class="pb-32">
+<main id="menu" class="pb-40">
     <?php if (!empty($categories)): ?>
         <?php foreach ($categories as $cat): ?>
             <?php $catItems = $grouped[$cat['id']] ?? []; ?>
@@ -480,21 +479,21 @@ $initial = mb_strtoupper(mb_substr($restaurant['name'], 0, 1), 'UTF-8');
 <!-- ════════════════════════════════════════════════════════ -->
 <div id="cart-bar"
      class="cart-float fixed bottom-0 left-0 right-0 z-50 px-4 pb-4">
-    <div class="bg-gray-900/95 backdrop-blur-xl rounded-2xl shadow-[0_-4px_30px_rgba(0,0,0,.25)] p-4 flex items-center gap-4 max-w-lg mx-auto
+    <div class="bg-gray-900/95 backdrop-blur-xl rounded-2xl shadow-[0_-4px_30px_rgba(0,0,0,.25)] p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 max-w-lg mx-auto
                 border border-white/5">
         <div class="flex-1 min-w-0">
             <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center shadow-lg"
+                <div class="w-10 h-10 rounded-xl flex items-center justify-center shadow-lg flex-none"
                      style="background:<?= $theme ?>">
                     <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/>
                     </svg>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <p class="text-white text-sm font-bold leading-tight">
                         <span id="cart-count">0</span> item<span id="cart-plural" class="hidden">s</span>
                     </p>
-                    <p class="text-gray-400 text-[11px] mt-0.5">
+                    <p class="text-gray-400 text-[11px] mt-0.5 truncate">
                         Total: <span id="cart-total" class="font-extrabold text-white">₹0</span>
                     </p>
                 </div>
@@ -502,7 +501,7 @@ $initial = mb_strtoupper(mb_substr($restaurant['name'], 0, 1), 'UTF-8');
         </div>
 
         <button id="cart-order"
-                class="flex-none text-white text-sm font-extrabold rounded-xl px-8 py-3.5 transition active:scale-95 shadow-lg"
+                class="w-full sm:w-auto flex-none text-white text-sm font-extrabold rounded-xl px-8 py-3.5 transition active:scale-95 shadow-lg"
                 style="background:<?= $theme ?>; box-shadow:0 4px 20px <?= $theme ?>50">
             Order
             <svg class="w-4 h-4 inline-block ml-1 -mt-0.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">

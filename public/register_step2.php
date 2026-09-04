@@ -1,19 +1,18 @@
 <?php declare(strict_types=1);
 
 /**
- * DearMenu – Register Step 2 of 2
+ * DearMenu – Register Step 2 of 2: Set up your menu style
  * PHP 8.2 + Tailwind CSS 3.x
  */
 
 session_start();
 
-// Step 1 must be completed first
 if (empty($_SESSION['step1'])) {
     header('Location: register_step1.php');
     exit;
 }
 
-$errors  = [];
+$errors = [];
 $values = [
     'place_type'      => 'cafe',
     'menu_preference' => 'both',
@@ -45,11 +44,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['step2'] = $values;
         $step1 = $_SESSION['step1'];
 
-        // ── Create user ──
         require_once __DIR__ . '/config/database.php';
         $db = Database::getInstance();
 
-        $email = $step1['email'] ?? ('user_' . bin2hex(random_bytes(4)) . '@dearmenu.local');
+        // ── Create user ──
+        $email = 'user_' . bin2hex(random_bytes(4)) . '@dearmenu.local';
         $hash  = password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT);
 
         $userId = $db->insert(
@@ -57,10 +56,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ['e' => $email, 'p' => $hash]
         );
 
-        // ── Generate slug ──
+        // ── Generate slug: restaurant-name + city ──
         $slug = mb_strtolower(trim($step1['restaurant_name'] ?? 'my-restaurant'), 'UTF-8');
         $slug = preg_replace('/[^a-z0-9]+/', '-', $slug);
         $slug = trim($slug, '-');
+
+        // Extract city from address
+        $addrParts = array_map('trim', explode(',', $step1['address'] ?? ''));
+        $placeSlug = '';
+        if (count($addrParts) > 1) {
+            $placeSlug = mb_strtolower(end($addrParts), 'UTF-8');
+            $placeSlug = preg_replace('/[^a-z0-9]+/', '-', $placeSlug);
+            $placeSlug = trim($placeSlug, '-');
+        }
+        if ($placeSlug !== '' && $placeSlug !== $slug) {
+            $slug = $slug . '-' . $placeSlug;
+        }
         if ($slug === '') $slug = 'restaurant-' . bin2hex(random_bytes(4));
 
         // Ensure unique slug
@@ -73,7 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // ── Currency mapping ──
         $currencies = [
             'INR' => ['INR', '₹'], 'USD' => ['USD', '$'], 'GBP' => ['GBP', '£'],
-            'EUR' => ['EUR', '€'], 'AED' => ['AED', 'د.إ'],
+            'EUR' => ['EUR', '€'], 'AED' => ['AED', 'د.إ'], 'CAD' => ['CAD', 'C$'],
+            'AUD' => ['AUD', 'A$'], 'SGD' => ['SGD', 'S$'], 'JPY' => ['JPY', '¥'],
         ];
         $cur = $currencies[$step1['currency'] ?? 'INR'] ?? ['INR', '₹'];
 
@@ -120,43 +132,54 @@ $step1 = $_SESSION['step1'] ?? [];
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DearMenu – Finalize your menu</title>
+    <title>DearMenu – Set up your menu style</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
-        .place-card.selected  { border-color: #111827 !important; border-width: 2px; }
-        .color-card.selected  { border-color: #111827 !important; border-width: 2px; }
-        .pref-btn.selected    { border-color: #111827 !important; }
+        .input-focus { transition: border-color 0.15s, box-shadow 0.15s; }
+        .input-focus:focus { border-color: #111827; box-shadow: 0 0 0 3px rgba(17,24,39,0.08); }
+        .place-card.selected  { border-color: #111827 !important; border-width: 2px; background: #F9FAFB; }
+        .color-card.selected  { border-color: #111827 !important; border-width: 2px; background: #F9FAFB; }
+        .pref-btn.selected    { border-color: #111827 !important; background: #F9FAFB; }
     </style>
 </head>
-<body class="min-h-screen bg-white">
+<body class="min-h-screen bg-[#F9FAFB]">
 
     <!-- ── Progress Header ────────────────────────── -->
-    <div class="sticky top-0 z-10 bg-white border-b border-gray-100">
-        <div class="max-w-lg mx-auto px-6 pt-5 pb-3">
-            <p class="text-xs font-medium text-gray-500 mb-2">Step 2 of 2</p>
+    <div class="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-gray-100">
+        <div class="max-w-lg mx-auto px-5 pt-5 pb-3">
+            <div class="flex items-center justify-between mb-2">
+                <p class="text-xs font-semibold text-gray-900">Step 2 of 2</p>
+                <a href="register_step1.php" class="text-xs text-gray-400 hover:text-gray-600 transition flex items-center gap-1">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5"/></svg>
+                    Back
+                </a>
+            </div>
             <div class="w-full h-1 bg-gray-200 rounded-full overflow-hidden">
-                <div class="h-full bg-gray-900 rounded-full" style="width:100%"></div>
+                <div class="h-full bg-gray-900 rounded-full transition-all duration-500" style="width:100%"></div>
             </div>
         </div>
     </div>
 
     <!-- ── Form ───────────────────────────────────── -->
-    <form method="POST" action="" class="max-w-lg mx-auto px-6 pb-28">
+    <form method="POST" action="" class="max-w-lg mx-auto px-5 pb-32">
 
         <!-- Errors -->
         <?php if ($errors): ?>
-            <div class="mt-4 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+            <div class="mt-4 rounded-xl bg-red-50 border border-red-200 px-4 py-3">
                 <?php foreach ($errors as $e): ?>
-                    <p><?= htmlspecialchars($e, ENT_QUOTES, 'UTF-8') ?></p>
+                    <p class="text-sm text-red-600 flex items-start gap-2">
+                        <svg class="w-4 h-4 mt-0.5 flex-none" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.28 7.22a.75.75 0 00-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 101.06 1.06L10 11.06l1.72 1.72a.75.75 0 101.06-1.06L11.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L10 8.94 8.28 7.22z" clip-rule="evenodd"/></svg>
+                        <?= htmlspecialchars($e, ENT_QUOTES, 'UTF-8') ?>
+                    </p>
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
 
-        <!-- Hidden fields from step 1 -->
-        <?php foreach ($step1 as $k => $v): ?>
-            <input type="hidden" name="step1[<?= htmlspecialchars($k, ENT_QUOTES, 'UTF-8') ?>]"
-                   value="<?= htmlspecialchars($v, ENT_QUOTES, 'UTF-8') ?>">
-        <?php endforeach; ?>
+        <!-- Heading -->
+        <h1 class="mt-6 text-2xl font-bold text-gray-900">Set up your menu style</h1>
+        <p class="mt-1 text-sm text-gray-500 leading-relaxed">
+            We'll load starter items based on your choices.
+        </p>
 
         <!-- ═══════════════════════════════════════════ -->
         <!-- SECTION 1 – Place Type                      -->
@@ -169,9 +192,8 @@ $step1 = $_SESSION['step1'] ?? [];
                     class="place-card flex flex-col items-center gap-2 rounded-xl border border-gray-200 p-4
                            hover:border-gray-400 transition
                            <?= $values['place_type'] === 'cafe' ? 'selected' : '' ?>">
-                <svg class="w-7 h-7 text-gray-700" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M18 8h1a4 4 0 0 1 0 8h-1M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/>
+                <svg class="w-7 h-7 text-gray-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M18 8h1a4 4 0 0 1 0 8h-1M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/>
                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 1v3M10 1v3M14 1v3"/>
                 </svg>
                 <span class="text-xs font-medium text-gray-700">Café</span>
@@ -182,9 +204,8 @@ $step1 = $_SESSION['step1'] ?? [];
                     class="place-card flex flex-col items-center gap-2 rounded-xl border border-gray-200 p-4
                            hover:border-gray-400 transition
                            <?= $values['place_type'] === 'restaurant' ? 'selected' : '' ?>">
-                <svg class="w-7 h-7 text-gray-700" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/>
+                <svg class="w-7 h-7 text-gray-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/>
                 </svg>
                 <span class="text-xs font-medium text-gray-700">Restaurant</span>
             </button>
@@ -194,9 +215,8 @@ $step1 = $_SESSION['step1'] ?? [];
                     class="place-card flex flex-col items-center gap-2 rounded-xl border border-gray-200 p-4
                            hover:border-gray-400 transition
                            <?= $values['place_type'] === 'hotel' ? 'selected' : '' ?>">
-                <svg class="w-7 h-7 text-gray-700" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M3 21V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14M9 21V11h6v10M3 11h18"/>
+                <svg class="w-7 h-7 text-gray-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 21V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14M9 21V11h6v10M3 11h18"/>
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 7v.01M15 7v.01"/>
                 </svg>
                 <span class="text-xs font-medium text-gray-700">Hotel</span>
@@ -207,9 +227,8 @@ $step1 = $_SESSION['step1'] ?? [];
                     class="place-card flex flex-col items-center gap-2 rounded-xl border border-gray-200 p-4
                            hover:border-gray-400 transition
                            <?= $values['place_type'] === 'bar' ? 'selected' : '' ?>">
-                <svg class="w-7 h-7 text-gray-700" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M8 2h8l-4 9v8M5 22h14M12 11v4"/>
+                <svg class="w-7 h-7 text-gray-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 2h8l-4 9v8M5 22h14M12 11v4"/>
                 </svg>
                 <span class="text-xs font-medium text-gray-700">Bar</span>
             </button>
@@ -219,11 +238,9 @@ $step1 = $_SESSION['step1'] ?? [];
                     class="place-card flex flex-col items-center gap-2 rounded-xl border border-gray-200 p-4
                            hover:border-gray-400 transition
                            <?= $values['place_type'] === 'ice_cream' ? 'selected' : '' ?>">
-                <svg class="w-7 h-7 text-gray-700" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M12 2c1.5 2 2.5 3 2.5 5a2.5 2.5 0 0 1-5 0c0-2 1-3 2.5-5z"/>
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M8 7h8l-2 13a2 2 0 0 1-2 2h-0a2 2 0 0 1-2-2L8 7z"/>
+                <svg class="w-7 h-7 text-gray-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 2c1.5 2 2.5 3 2.5 5a2.5 2.5 0 0 1-5 0c0-2 1-3 2.5-5z"/>
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h8l-2 13a2 2 0 0 1-2 2h-0a2 2 0 0 1-2-2L8 7z"/>
                 </svg>
                 <span class="text-xs font-medium text-gray-700">Ice Cream</span>
             </button>
@@ -233,9 +250,8 @@ $step1 = $_SESSION['step1'] ?? [];
                     class="place-card flex flex-col items-center gap-2 rounded-xl border border-gray-200 p-4
                            hover:border-gray-400 transition
                            <?= $values['place_type'] === 'juice_corner' ? 'selected' : '' ?>">
-                <svg class="w-7 h-7 text-gray-700" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M8 2h8l-1 14H9L8 2zM9 16h6v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-2z"/>
+                <svg class="w-7 h-7 text-gray-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 2h8l-1 14H9L8 2zM9 16h6v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-2z"/>
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v4M10 8h4"/>
                 </svg>
                 <span class="text-xs font-medium text-gray-700">Juice Corner</span>
@@ -327,18 +343,22 @@ $step1 = $_SESSION['step1'] ?? [];
         <label class="mt-6 flex items-start gap-3 cursor-pointer group">
             <input type="checkbox" name="combine_menus" value="1"
                    <?= $values['combine_menus'] === '1' ? 'checked' : '' ?>
-                   class="mt-0.5 w-4 h-4 rounded border-gray-300 text-gray-900
-                          focus:ring-gray-900 transition">
+                   class="mt-0.5 w-4 h-4 rounded border-gray-300 text-gray-900 focus:ring-gray-900 transition">
             <span class="text-sm text-gray-600 leading-snug group-hover:text-gray-900 transition">
                 Combine all menus into one — Load starter items from Café, Restaurant, Hotel & Bar together.
             </span>
         </label>
 
         <!-- ── Submit (fixed at bottom) ────────────── -->
-        <div class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100">
-            <div class="max-w-lg mx-auto px-6 py-4">
+        <div class="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-100">
+            <div class="max-w-lg mx-auto px-5 py-4 flex gap-3">
+                <a href="register_step1.php"
+                   class="flex-none rounded-xl border border-gray-300 px-5 py-3 text-sm font-medium
+                          text-gray-700 hover:bg-gray-50 active:scale-[0.98] transition-all">
+                    Back
+                </a>
                 <button type="submit"
-                        class="w-full bg-[#111827] text-white text-sm font-semibold rounded-xl py-3.5
+                        class="flex-1 bg-[#111827] text-white text-sm font-semibold rounded-xl py-3
                                hover:bg-gray-800 active:scale-[0.98] transition-all">
                     Build my menu
                 </button>
