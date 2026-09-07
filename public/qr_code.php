@@ -70,6 +70,40 @@ $placeLabels = [
 ];
 $placeLabel = $placeLabels[$restaurant['place_type']] ?? 'RESTAURANT';
 
+// ── Handle POST (logo upload) ─────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    header('Content-Type: application/json');
+    $csrfToken = $_POST['_token'] ?? '';
+    if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        http_response_code(419);
+        echo json_encode(['ok' => false, 'err' => 'CSRF token mismatch']);
+        exit;
+    }
+
+    $action = $_POST['action'] ?? '';
+
+    if ($action === 'upload_logo' && isset($_FILES['logo']) && $_FILES['logo']['error'] === UPLOAD_ERR_OK) {
+        $file = $_FILES['logo'];
+        $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+        $allowed = ['jpg','jpeg','png','webp','gif'];
+        if (in_array($ext, $allowed) && $file['size'] <= 2*1024*1024) {
+            $dir = __DIR__ . '/uploads/logo/';
+            if (!is_dir($dir)) mkdir($dir, 0755, true);
+            $fname = 'logo_' . $restaurant['id'] . '_' . time() . '.' . $ext;
+            move_uploaded_file($file['tmp_name'], $dir . $fname);
+            $url = 'uploads/logo/' . $fname;
+            $db->execute('UPDATE restaurants SET logo_url=:u WHERE id=:r', ['u' => $url, 'r' => $restaurant['id']]);
+            echo json_encode(['ok' => true, 'url' => $url]);
+        } else {
+            echo json_encode(['ok' => false, 'err' => 'Invalid file format or size. Use JPG/PNG/WebP, max 2 MB.']);
+        }
+        exit;
+    }
+
+    echo json_encode(['ok' => false, 'err' => 'Invalid action.']);
+    exit;
+}
+
 // ── Dynamic base URL (works on localhost + production) ──
 $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
 $host = $_SERVER['HTTP_HOST'] ?? 'localhost:8000';
@@ -82,6 +116,7 @@ $activeNav = 'QR Code';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – QR Codes</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -89,7 +124,10 @@ $activeNav = 'QR Code';
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         html, body { height: 100%; overflow: hidden; }
         .nav-item.active { background: #F3F4F6; color: #111827; font-weight: 600; }
-        #main-qr canvas, #main-qr img { image-rendering: pixelated; border-radius: 1rem; }
+        #main-qr canvas, #main-qr img { image-rendering: pixelated; }
+        #main-qr canvas, #main-qr img { transition: border-radius .3s ease; }
+        .qr-logo-overlay { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); border-radius:6px; overflow:hidden; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.1); display:flex; align-items:center; justify-content:center; }
+        .qr-logo-overlay img { width:100%; height:100%; object-fit:contain; }
         .toast { transform: translateY(100%); opacity: 0; transition: all .3s cubic-bezier(.4,0,.2,1); }
         .toast.show { transform: translateY(0); opacity: 1; }
         .sidebar-overlay{opacity:0;pointer-events:none;transition:opacity .3s}
@@ -137,8 +175,12 @@ $activeNav = 'QR Code';
         </nav>
         <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
             <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
-                    <?= strtoupper(mb_substr($restaurant['name'], 0, 1, 'UTF-8')) ?>
+                <div class="w-8 h-8 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden border border-gray-200">
+                    <?php if (!empty($restaurant['logo_url'])): ?>
+                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                    <?php else: ?>
+                        <?= strtoupper(mb_substr($restaurant['name'], 0, 1, 'UTF-8')) ?>
+                    <?php endif; ?>
                 </div>
                 <div class="min-w-0">
                     <p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></p>
@@ -221,10 +263,12 @@ $activeNav = 'QR Code';
 
                         <div class="flex items-center justify-between py-3 border-b border-gray-50">
                             <span class="text-sm text-gray-700">Add restaurant logo</span>
-                            <span class="inline-flex items-center gap-1 bg-gray-900 text-white text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                                <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/></svg>
-                                Pro
-                            </span>
+                            <label class="inline-flex items-center gap-1.5 bg-gray-900 text-white text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider cursor-pointer hover:bg-gray-800 transition">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+                                <span id="logo-btn-text">Add</span>
+                                <input type="file" id="logo-input" accept="image/*" class="hidden" onchange="handleLogoUpload(this)">
+                            </label>
+                            <button id="logo-remove-btn" class="hidden text-[10px] text-red-500 font-semibold hover:text-red-600 transition" onclick="removeLogo()">Remove</button>
                         </div>
 
                         <div class="flex items-center justify-between py-3 border-b border-gray-50">
@@ -241,7 +285,6 @@ $activeNav = 'QR Code';
                                 <select id="frame-style" class="appearance-none bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-700 pr-8 focus:outline-none focus:ring-2 focus:ring-gray-900 cursor-pointer">
                                     <option value="rounded" selected>Rounded</option>
                                     <option value="square">Square</option>
-                                    <option value="dot">Circle</option>
                                 </select>
                                 <svg class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
                             </div>
@@ -306,8 +349,11 @@ $activeNav = 'QR Code';
     const THEME     = <?= json_encode($themeHex) ?>;
     const BASE_URL  = <?= json_encode($baseUrl) ?>;
     const TOTAL     = <?= json_encode($tableCount) ?>;
+    const CSRF      = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;
 
     let tableCount = TOTAL;
+    let currentLogoUrl = <?= json_encode($restaurant['logo_url'] ?? '') ?>;
+    let currentFrame = 'rounded';
 
     const mainQrEl    = document.getElementById('main-qr');
     const frameStyle  = document.getElementById('frame-style');
@@ -323,6 +369,12 @@ $activeNav = 'QR Code';
     let mainQRInstance = null;
     const tableQRMap   = {};
 
+    function applyFrameStyle(canvas, img, style) {
+        const radius = style === 'rounded' ? '16px' : style === 'circle' ? '50%' : '0';
+        if (canvas) canvas.style.borderRadius = radius;
+        if (img) img.style.borderRadius = radius;
+    }
+
     function renderMainQR() {
         mainQrEl.innerHTML = '';
         mainQRInstance = new QRCode(mainQrEl, {
@@ -333,6 +385,25 @@ $activeNav = 'QR Code';
             colorLight: '#FFFFFF',
             correctLevel: QRCode.CorrectLevel.H,
         });
+        setTimeout(() => {
+            const canvas = mainQrEl.querySelector('canvas');
+            const img = mainQrEl.querySelector('img');
+            applyFrameStyle(canvas, img, currentFrame);
+            if (currentLogoUrl) addLogoOverlay();
+        }, 100);
+    }
+
+    function addLogoOverlay() {
+        const existing = mainQrEl.querySelector('.qr-logo-overlay');
+        if (existing) existing.remove();
+        if (!currentLogoUrl) return;
+        const overlay = document.createElement('div');
+        overlay.className = 'qr-logo-overlay';
+        overlay.style.width = '44px';
+        overlay.style.height = '44px';
+        overlay.innerHTML = `<img src="${currentLogoUrl}" alt="Logo">`;
+        mainQrEl.style.position = 'relative';
+        mainQrEl.appendChild(overlay);
     }
 
     function renderTableQRs() {
@@ -348,7 +419,7 @@ $activeNav = 'QR Code';
             card.appendChild(qrWrap);
 
             const label = document.createElement('p');
-            label.className =='text-[11px] font-bold text-gray-900 mt-2';
+            label.className = 'text-[11px] font-bold text-gray-900 mt-2';
             label.textContent = 'Table ' + i;
             card.appendChild(label);
 
@@ -374,10 +445,15 @@ $activeNav = 'QR Code';
         }
     }
 
+    // ── Frame style change ──
     frameStyle.addEventListener('change', () => {
-        mainQrEl.style.borderRadius = frameStyle.value === 'rounded' ? '1rem' : frameStyle.value === 'dot' ? '50%' : '0';
+        currentFrame = frameStyle.value;
+        const canvas = mainQrEl.querySelector('canvas');
+        const img = mainQrEl.querySelector('img');
+        applyFrameStyle(canvas, img, currentFrame);
     });
 
+    // ── Table count ──
     btnMinus.addEventListener('click', () => {
         if (tableCount > 1) { tableCount--; countLabel.textContent = tableCount + ' tables'; renderTableQRs(); }
     });
@@ -385,6 +461,7 @@ $activeNav = 'QR Code';
         if (tableCount < 50) { tableCount++; countLabel.textContent = tableCount + ' tables'; renderTableQRs(); }
     });
 
+    // ── Download ──
     btnDownload.addEventListener('click', () => {
         setTimeout(() => {
             const canvas = mainQrEl.querySelector('canvas');
@@ -404,6 +481,7 @@ $activeNav = 'QR Code';
         }, 200);
     });
 
+    // ── Copy link ──
     btnCopy.addEventListener('click', () => {
         navigator.clipboard.writeText(BASE_URL).then(() => {
             showToast('Link copied to clipboard!');
@@ -425,6 +503,45 @@ $activeNav = 'QR Code';
         toast.classList.add('show');
         toastTimer = setTimeout(() => toast.classList.remove('show'), 2500);
     }
+
+    // ── Logo upload (global for onclick) ──
+    window.handleLogoUpload = async function(input) {
+        const file = input.files[0];
+        if (!file) return;
+        const allowed = ['jpg','jpeg','png','webp','gif'];
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (!allowed.includes(ext)) { showToast('Invalid format. Use JPG, PNG or WebP.'); input.value=''; return; }
+        if (file.size > 2*1024*1024) { showToast('File too large. Max 2 MB.'); input.value=''; return; }
+
+        const fd = new FormData();
+        fd.append('action', 'upload_logo');
+        fd.append('logo', file);
+        fd.append('_token', CSRF);
+
+        try {
+            const r = await fetch('', { method: 'POST', body: fd, credentials: 'same-origin' });
+            const d = await r.json();
+            if (d.ok) {
+                currentLogoUrl = d.url;
+                addLogoOverlay();
+                document.getElementById('logo-btn-text').textContent = 'Change';
+                document.getElementById('logo-remove-btn').classList.remove('hidden');
+                showToast('Logo added to QR code!');
+            } else {
+                showToast(d.err || 'Upload failed.');
+            }
+        } catch(e) { showToast('Upload failed.'); }
+        input.value = '';
+    };
+
+    window.removeLogo = function() {
+        currentLogoUrl = '';
+        const overlay = mainQrEl.querySelector('.qr-logo-overlay');
+        if (overlay) overlay.remove();
+        document.getElementById('logo-btn-text').textContent = 'Add';
+        document.getElementById('logo-remove-btn').classList.add('hidden');
+        showToast('Logo removed.');
+    };
 
     renderMainQR();
     renderTableQRs();

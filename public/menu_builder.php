@@ -8,13 +8,18 @@
 session_start();
 require_once __DIR__ . '/config/database.php';
 
-if (empty($_SESSION['user_id'])) { header('Location: login.php'); exit; }
+if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
+
+// Generate CSRF token if not present
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
 $db = Database::getInstance();
 $userId = (int)$_SESSION['user_id'];
 
 $restaurant = $db->fetchOne('SELECT * FROM restaurants WHERE user_id = :uid LIMIT 1', ['uid' => $userId]);
-if (!$restaurant) { header('Location: register_step1.php'); exit; }
+if (!$restaurant) { header('Location: /register'); exit; }
 
 $rid = (int)$restaurant['id'];
 $sym = $restaurant['currency_symbol'] ?? '₹';
@@ -35,6 +40,15 @@ $success = '';
 $error   = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // Verify CSRF token for all POST requests
+    $csrfToken = $_POST['_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        header('Content-Type: application/json');
+        http_response_code(419);
+        echo json_encode(['ok' => false, 'err' => 'CSRF token mismatch']);
+        exit;
+    }
+
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add_category') {
@@ -96,6 +110,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $itemId = (int)($_POST['item_id'] ?? 0);
         $db->execute('DELETE FROM menu_items WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
         echo json_encode(['ok'=>true]);
+        exit;
+    }
+
+    if ($action === 'save_order') {
+        header('Content-Type: application/json');
+        $type = $_POST['type'] ?? '';
+        $ids = $_POST['ids'] ?? '';
+
+        if ($type === 'categories' && $ids !== '') {
+            $idArr = array_map('intval', explode(',', $ids));
+            foreach ($idArr as $idx => $catId) {
+                if ($catId > 0) {
+                    $db->execute('UPDATE categories SET sort_order=:s WHERE id=:c AND restaurant_id=:r', [
+                        's' => $idx + 1, 'c' => $catId, 'r' => $rid
+                    ]);
+                }
+            }
+            echo json_encode(['ok' => true]);
+        } elseif ($type === 'items' && $ids !== '') {
+            $idArr = array_map('intval', explode(',', $ids));
+            foreach ($idArr as $idx => $itemId) {
+                if ($itemId > 0) {
+                    $db->execute('UPDATE menu_items SET sort_order=:s WHERE id=:i AND restaurant_id=:r', [
+                        's' => $idx + 1, 'i' => $itemId, 'r' => $rid
+                    ]);
+                }
+            }
+            echo json_encode(['ok' => true]);
+        } elseif ($type === 'move_item') {
+            $itemId = (int)($_POST['item_id'] ?? 0);
+            $newCatId = (int)($_POST['new_category_id'] ?? 0);
+            if ($itemId > 0 && $newCatId > 0) {
+                $db->execute('UPDATE menu_items SET category_id=:c WHERE id=:i AND restaurant_id=:r', [
+                    'c' => $newCatId, 'i' => $itemId, 'r' => $rid
+                ]);
+                echo json_encode(['ok' => true]);
+            } else {
+                echo json_encode(['ok' => false, 'err' => 'Invalid item or category.']);
+            }
+        } else {
+            echo json_encode(['ok' => false, 'err' => 'Invalid parameters.']);
+        }
         exit;
     }
 
@@ -161,7 +217,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $categories = $db->fetchAll('SELECT * FROM categories WHERE restaurant_id=:r ORDER BY sort_order ASC, id ASC', ['r'=>$rid]);
-$items      = $db->fetchAll('SELECT * FROM menu_items WHERE restaurant_id=:r ORDER BY category_id ASC, id ASC', ['r'=>$rid]);
+$items      = $db->fetchAll('SELECT * FROM menu_items WHERE restaurant_id=:r ORDER BY category_id ASC, sort_order ASC, id ASC', ['r'=>$rid]);
 $grouped    = [];
 foreach ($items as $item) { $grouped[(int)$item['category_id']][] = $item; }
 
@@ -187,11 +243,16 @@ $navItems = [
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Menu Builder</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
     <style>
         *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
-        html, body { height:100%; overflow:hidden; }
+        html, body { height:100%; }
+        @media (min-width: 1024px) {
+            html, body { overflow:hidden; }
+        }
         .hide-scroll::-webkit-scrollbar{width:0} .hide-scroll{-ms-overflow-style:none;scrollbar-width:none}
         .nav-item.active{background:#F3F4F6;color:#111827;font-weight:600}
         .veg{width:14px;height:14px;border:1.5px solid #22C55E;border-radius:2px;display:inline-flex;align-items:center;justify-content:center}
@@ -207,6 +268,17 @@ $navItems = [
         .sidebar-mobile.open{transform:translateX(0)}
         .preview-drawer{transform:translateX(100%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
         .preview-drawer.open{transform:translateX(0)}
+
+        /* ═══ DRAG & DROP ═══ */
+        .drag-handle { cursor: grab; touch-action: none; }
+        .drag-handle:active { cursor: grabbing; }
+        .sortable-ghost { opacity: 0.4; background: #f3f4f6 !important; border: 2px dashed #d1d5db !important; border-radius: 16px; }
+        .sortable-chosen { box-shadow: 0 8px 30px rgba(0,0,0,0.12) !important; transform: scale(1.01); z-index: 50; }
+        .sortable-drag { opacity: 0.9 !important; }
+        .cat-drag-ghost { opacity: 0.3; background: #f9fafb !important; border: 2px dashed #d1d5db !important; border-radius: 16px; }
+        .item-drag-ghost { opacity: 0.3; background: #f9fafb !important; border: 1.5px dashed #d1d5db !important; }
+        .drag-badge { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(17,24,39,0.85); color:#fff; font-size:10px; font-weight:700; padding:4px 10px; border-radius:8px; pointer-events:none; opacity:0; transition:opacity .2s; white-space:nowrap; }
+        .sortable-drag .drag-badge { opacity:1; }
     </style>
 </head>
 <body class="bg-gray-50" style="--t:<?= $themeHex ?>">
@@ -232,7 +304,13 @@ $navItems = [
     </nav>
     <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
         <div class="flex items-center gap-3">
-            <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0"><?= strtoupper(substr($restaurant['name'],0,1)) ?></div>
+            <div class="w-8 h-8 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden border border-gray-200">
+                <?php if (!empty($restaurant['logo_url'])): ?>
+                    <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                <?php else: ?>
+                    <?= strtoupper(substr($restaurant['name'],0,1)) ?>
+                <?php endif; ?>
+            </div>
             <div class="min-w-0"><p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'],ENT_QUOTES,'UTF-8') ?></p><p class="text-[11px] text-gray-400"><?= $totalCats ?> cats · <?= $totalItems ?> items</p></div>
         </div>
     </div>
@@ -259,7 +337,7 @@ $navItems = [
 </aside>
 
 <!-- ═══ MAIN ═══ -->
-<main class="flex-1 flex flex-col h-screen overflow-hidden">
+<main class="flex-1 flex flex-col h-screen lg:overflow-hidden overflow-auto">
 
     <!-- Header -->
     <header class="bg-white border-b border-gray-200 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between flex-shrink-0 h-14 sm:h-16">
@@ -294,10 +372,10 @@ $navItems = [
     <?php if ($error): ?><div class="mx-4 sm:mx-6 mt-3 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
 
     <!-- Content -->
-    <div class="flex-1 flex overflow-hidden">
+    <div class="flex-1 flex lg:overflow-hidden overflow-auto">
 
         <!-- LEFT: Builder (full width on mobile, flexible on desktop) -->
-        <div class="flex-1 flex flex-col overflow-hidden min-w-0">
+        <div class="flex-1 flex flex-col lg:overflow-hidden overflow-auto min-w-0">
 
             <!-- Empty state -->
             <?php if (empty($categories)): ?>
@@ -317,7 +395,9 @@ $navItems = [
                         <!-- Category Header -->
                         <div class="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 border-b border-gray-50 bg-gray-50/50">
                             <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-                                <svg class="w-4 h-4 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                                <div class="drag-handle cat-drag-handle flex items-center justify-center w-6 h-6 rounded-md hover:bg-gray-200 transition text-gray-300 hover:text-gray-500" title="Drag to reorder">
+                                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+                                </div>
                                 <h3 class="font-bold text-gray-900 text-sm truncate" id="cat-name-<?= $cat['id'] ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></h3>
                                 <span class="text-[10px] text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full flex-none"><?= count($catItems) ?></span>
                                 <button onclick="renameCategory(<?= $cat['id'] ?>, '<?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?>')" class="text-gray-400 hover:text-gray-600 transition flex-none" title="Rename">
@@ -344,6 +424,9 @@ $navItems = [
                             <?php foreach ($catItems as $item): ?>
                                 <div class="flex items-center justify-between px-4 sm:px-5 py-3 hover:bg-gray-50/50 transition group <?= !$item['is_available'] ? 'opacity-40' : '' ?>" id="item-row-<?= $item['id'] ?>">
                                     <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                                        <div class="drag-handle item-drag-handle flex items-center justify-center w-5 h-5 rounded hover:bg-gray-200 transition text-gray-300 hover:text-gray-500 flex-shrink-0" title="Drag to reorder">
+                                            <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+                                        </div>
                                         <?php if (!empty($item['image_url'])): ?>
                                             <img src="<?= htmlspecialchars($item['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover flex-shrink-0 border border-gray-100" loading="lazy">
                                         <?php else: ?>
@@ -555,11 +638,7 @@ $navItems = [
             <input type="hidden" name="action" value="add_item">
             <input type="hidden" name="item_category" id="add-item-cat-id" value="">
             <label class="block text-xs font-semibold text-gray-700 mb-1.5">Category</label>
-            <select name="item_category_display" id="add-item-cat-select" required class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 mb-3">
-                <?php foreach ($categories as $cat): ?>
-                    <option value="<?= $cat['id'] ?>" id="add-cat-option-<?= $cat['id'] ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></option>
-                <?php endforeach; ?>
-            </select>
+            <div id="add-item-cat-label" class="w-full rounded-xl bg-gray-50 border border-gray-200 px-4 py-2.5 text-sm text-gray-700 font-medium mb-3"></div>
             <label class="block text-xs font-semibold text-gray-700 mb-1.5">Item Name</label>
             <input type="text" name="item_name" required placeholder="e.g. Cappuccino" class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 mb-3">
             <label class="block text-xs font-semibold text-gray-700 mb-1.5">Portion / Info</label>
@@ -655,6 +734,7 @@ $navItems = [
 <script>
 const THEME = <?= json_encode($themeHex) ?>;
 const SYM   = <?= json_encode($sym) ?>;
+const CSRF_TOKEN = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;
 const REST_NAME = <?= json_encode($restaurant['name']) ?>;
 const PLACE_LABEL = <?= json_encode($placeLabel) ?>;
 const LOGO_URL = <?= json_encode($restaurant['logo_url'] ?? '') ?>;
@@ -701,11 +781,13 @@ function validateImg(f) {
 
 function openAddItem(catId) {
     document.getElementById('add-item-cat-id').value = catId;
-    document.getElementById('add-item-cat-select').value = catId;
+    const catName = document.getElementById('cat-name-'+catId);
+    document.getElementById('add-item-cat-label').textContent = catName ? catName.textContent : 'Category';
     document.getElementById('add-item-img-input').value = '';
     const p = document.getElementById('add-item-img-preview');
     p.classList.add('hidden'); p.querySelector('img').src = '';
     openModal('add-item');
+    setTimeout(() => { const nameInput = document.querySelector('#form-add-item input[name="item_name"]'); if(nameInput) nameInput.focus(); }, 100);
 }
 
 function previewAddImage(input) {
@@ -734,15 +816,17 @@ async function uploadItemImage(itemId, file) {
     if (err) { showImgError(err); return {ok:false}; }
     const fd = new FormData();
     fd.append('action','upload_image'); fd.append('item_id',itemId); fd.append('image',file);
-    const r = await fetch('',{method:'POST',body:fd});
+    fd.append('_token', CSRF_TOKEN);
+    const r = await fetch('',{method:'POST',body:fd,credentials:'same-origin'});
     const d = await r.json();
     if (!d.ok) showImgError(d.err||'Upload failed.');
     return d;
 }
 
-// ── Helper: send POST and return JSON ──
+// -- Helper: send POST and return JSON --
 async function postAJAX(fd) {
-    const r = await fetch('',{method:'POST',body:fd});
+    fd.append('_token', CSRF_TOKEN);
+    const r = await fetch('',{method:'POST',body:fd,credentials:'same-origin'});
     return await r.json();
 }
 
@@ -914,6 +998,9 @@ function newItemRowHTML(d) {
         (d.veg ? '<div class="veg flex-shrink-0"><i></i></div>' : '<div class="nonveg flex-shrink-0"><i></i></div>');
     return `<div class="flex items-center justify-between px-4 sm:px-5 py-3 hover:bg-gray-50/50 transition group" id="item-row-${d.id}">
         <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <div class="drag-handle item-drag-handle flex items-center justify-center w-5 h-5 rounded hover:bg-gray-200 transition text-gray-300 hover:text-gray-500 flex-shrink-0" title="Drag to reorder">
+                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+            </div>
             ${imgHtml}
             <div class="min-w-0">
                 <p class="text-xs sm:text-sm font-semibold text-gray-900 truncate" id="item-name-${d.id}">${esc(d.name)}</p>
@@ -1077,6 +1164,107 @@ document.querySelectorAll('.nav-item').forEach(item => {
 document.querySelectorAll('[id^="modal-"]').forEach(m => {
     m.addEventListener('click', e => { if (e.target === m) m.classList.add('hidden'); });
 });
+
+// ══════════════════════════════════════
+//  DRAG & DROP (SortableJS)
+// ══════════════════════════════════════
+(function initDragDrop() {
+    const builderList = document.getElementById('builder-list');
+    if (!builderList) return;
+
+    // ── Categories sortable ──
+    Sortable.create(builderList, {
+        handle: '.cat-drag-handle',
+        animation: 200,
+        ghostClass: 'cat-drag-ghost',
+        chosenClass: 'sortable-chosen',
+        dragClass: 'sortable-drag',
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        onEnd: function() {
+            const catIds = [...builderList.querySelectorAll('[data-cat-id]')]
+                .map(el => el.dataset.catId).join(',');
+            postAJAX_order('categories', catIds);
+            syncCategoryOrder();
+        }
+    });
+
+    // ── Items sortable (per category) ──
+    function initItemSortables() {
+        builderList.querySelectorAll('[id^="items-list-"]').forEach(list => {
+            if (list._sortable) return;
+            list._sortable = Sortable.create(list, {
+                group: 'menu-items',
+                handle: '.item-drag-handle',
+                animation: 180,
+                ghostClass: 'item-drag-ghost',
+                chosenClass: 'sortable-chosen',
+                dragClass: 'sortable-drag',
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                onEnd: function(evt) {
+                    const fromCatId = evt.from.id.replace('items-list-', '');
+                    const toCatId = evt.to.id.replace('items-list-', '');
+                    const itemId = evt.item.id.replace('item-row-', '');
+
+                    // If moved to a different category
+                    if (fromCatId !== toCatId) {
+                        postAJAX(JSON.stringify({action:'move_item', item_id: itemId, new_category_id: toCatId}));
+                        // Update category counts
+                        updateCatCount(parseInt(fromCatId), -1);
+                        updateCatCount(parseInt(toCatId), 1);
+                        // Update ITEM_DATA
+                        if (ITEM_DATA[itemId]) ITEM_DATA[itemId].category_id = parseInt(toCatId);
+                    }
+
+                    // Save new order for the target category
+                    const itemIds = [...evt.to.querySelectorAll('[id^="item-row-"]')]
+                        .map(el => el.id.replace('item-row-', '')).join(',');
+                    postAJAX_order('items', itemIds);
+
+                    // Also save order for source if different
+                    if (fromCatId !== toCatId) {
+                        const srcIds = [...evt.from.querySelectorAll('[id^="item-row-"]')]
+                            .map(el => el.id.replace('item-row-', '')).join(',');
+                        postAJAX_order('items', srcIds);
+                    }
+                }
+            });
+        });
+    }
+
+    initItemSortables();
+
+    // Re-init after adding new categories/items
+    const origAddCat = window._origAddCatHandler;
+    const observer = new MutationObserver(() => {
+        initItemSortables();
+    });
+    observer.observe(builderList, { childList: true, subtree: true });
+})();
+
+async function postAJAX_order(type, ids) {
+    const fd = new FormData();
+    fd.append('action', 'save_order');
+    fd.append('type', type);
+    fd.append('ids', ids);
+    fd.append('_token', CSRF_TOKEN);
+    try {
+        await fetch('', { method: 'POST', body: fd, credentials: 'same-origin' });
+    } catch(e) {}
+}
+
+function syncCategoryOrder() {
+    // Sync category order in live preview
+    const catOrder = [...document.querySelectorAll('#builder-list [data-cat-id]')]
+        .map(el => parseInt(el.dataset.catId));
+    ['preview-content', 'preview-content-mobile'].forEach(cid => {
+        const container = document.getElementById(cid);
+        if (!container) return;
+        catOrder.forEach(catId => {
+            const section = container.querySelector(`.ph-cat-section[data-ph-cat="${catId}"]`);
+            if (section) container.appendChild(section);
+        });
+    });
+}
 </script>
 
 <!-- ═══ IMAGE UPLOAD ERROR MODAL ═══ -->

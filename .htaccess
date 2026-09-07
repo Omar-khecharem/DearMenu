@@ -1,11 +1,41 @@
+# ═══════════════════════════════════════════════════════════════
+# DearMenu – Root .htaccess
+# ═══════════════════════════════════════════════════════════════
+
 RewriteEngine On
 
 # Force HTTPS
 RewriteCond %{HTTPS} off
 RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
+# Force WWW (uncomment if preferred)
+# RewriteCond %{HTTP_HOST} !^www\. [NC]
+# RewriteRule ^(.*)$ https://www.%{HTTP_HOST}/$1 [L,R=301]
+
 # DearMenu public menu: dearmenu.com/{slug}[?table=N]
-# Excludes real directories & files so assets still load
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^([a-z0-9]+(?:-[a-z0-9]+)*)/?$  public_menu.php?slug=$1 [L,QSA]
+
+# Block sensitive files
+<IfModule mod_rewrite.c>
+    RewriteRule ^\.env - [F,L]
+    RewriteRule ^composer\.(json|lock) - [F,L]
+    RewriteRule ^\.git - [F,L]
+    RewriteRule ^hash\.txt - [F,L]
+    RewriteRule ^cleanup\.py - [F,L]
+    RewriteRule ^deploy_ftp\.py - [F,L]
+    RewriteRule ^deploy_fix\.py - [F,L]
+    RewriteRule ^start\.bat - [F,L]
+    RewriteRule ^router\.php - [F,L]
+    RewriteRule ^schema\.sql - [F,L]
+    RewriteRule ^update\.sql - [F,L]
+</IfModule>
+
+# Security Headers
+<IfModule mod_headers.c>
+    Header always set X-Frame-Options "SAMEORIGIN" env=!MODSEC
+    Header always set X-Content-Type-Options "nosniff" env=!MODSEC
+    Header always set Referrer-Policy "strict-origin-when-cross-origin" env=!MODSEC
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" env=!MODSEC
+</IfModule>

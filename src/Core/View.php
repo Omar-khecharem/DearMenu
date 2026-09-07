@@ -69,22 +69,5 @@ final class View
     }
 }
 
-// ── Global helper: HTML escape ────────────────────────
-
-/**
- * HTML-escape a value (or entire array recursively).
- * Available in all templates as e($value).
- *
- * @param mixed $value
- * @return mixed
- */
-function e(mixed $value): mixed
-{
-    if (is_string($value)) {
-        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    }
-    if (is_array($value)) {
-        return array_map('e', $value);
-    }
-    return $value;
-}
+// e() helper is defined globally in src/Shared/Helpers/Security.php
+// and auto-loaded via Composer. Do NOT redefine it here.

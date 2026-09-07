@@ -27,7 +27,7 @@ final class AuthController extends Controller
     public function login(): void
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $email    = Sec::e($_POST['email'] ?? '');
+            $email    = trim($_POST['email'] ?? '');
             $password = $_POST['password'] ?? '';
 
             $user = $this->auth->attemptLogin($email, $password);

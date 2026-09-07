@@ -104,6 +104,7 @@ $navItems = [
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Orders</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -151,7 +152,13 @@ $navItems = [
         </nav>
         <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
             <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></div>
+                <div class="w-8 h-8 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden border border-gray-200">
+                    <?php if (!empty($restaurant['logo_url'])): ?>
+                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                    <?php else: ?>
+                        <?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?>
+                    <?php endif; ?>
+                </div>
                 <div class="min-w-0">
                     <p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'],ENT_QUOTES,'UTF-8') ?></p>
                     <p class="text-xs text-gray-400 truncate"><?= $placeLabel ?> · <?= $totalItems ?> items</p>

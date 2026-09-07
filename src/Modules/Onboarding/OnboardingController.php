@@ -83,8 +83,12 @@ final class OnboardingController extends Controller
 
             $restaurantId = $this->service->completeRegistration($step1, $data);
 
-            // Set session
-            $_SESSION['user_id']    = (int)$step1['user_id'] ?? 0;
+            // Set session (user_id is returned via OnboardingService's user creation)
+            $userId = $this->db->fetchOne(
+                'SELECT id FROM users WHERE email = :e LIMIT 1',
+                ['e' => $step1['email'] ?? '']
+            );
+            $_SESSION['user_id']    = $userId ? (int)$userId['id'] : 0;
             $_SESSION['user_email'] = $step1['email'] ?? '';
 
             unset($_SESSION['onboarding_step1']);
@@ -92,7 +96,7 @@ final class OnboardingController extends Controller
             return;
         }
 
-        $this->render('onboarding/step2', ['values' => [
+        $this->render('onboarding/step2', ['values' => $_SESSION['onboarding_step2'] ?? [
             'place_type'      => 'cafe',
             'menu_preference' => 'both',
             'theme_color'     => 'wine',

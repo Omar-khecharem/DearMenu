@@ -8,7 +8,7 @@
 session_start();
 
 if (empty($_SESSION['step1'])) {
-    header('Location: register_step1.php');
+    header('Location: /register');
     exit;
 }
 
@@ -48,24 +48,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db = Database::getInstance();
 
         // ── Create user ──
-        $email = 'user_' . bin2hex(random_bytes(4)) . '@dearmenu.local';
-        $hash  = password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT);
+        $email = $step1['email'] ?? ('user_' . bin2hex(random_bytes(4)) . '@dearmenu.local');
+        $password = $step1['password'] ?? bin2hex(random_bytes(16));
+        $hash  = password_hash($password, PASSWORD_BCRYPT);
 
         $userId = $db->insert(
             'INSERT INTO users (email, password_hash, created_at) VALUES (:e, :p, NOW())',
             ['e' => $email, 'p' => $hash]
         );
 
-        // ── Generate slug: restaurant-name + city ──
+        // ── Generate slug: shop-name + city (place name) ──
         $slug = mb_strtolower(trim($step1['restaurant_name'] ?? 'my-restaurant'), 'UTF-8');
         $slug = preg_replace('/[^a-z0-9]+/', '-', $slug);
         $slug = trim($slug, '-');
 
-        // Extract city from address
+        // Extract city from address (last comma-separated part)
         $addrParts = array_map('trim', explode(',', $step1['address'] ?? ''));
         $placeSlug = '';
-        if (count($addrParts) > 1) {
-            $placeSlug = mb_strtolower(end($addrParts), 'UTF-8');
+        $addrFiltered = array_filter($addrParts, fn($p) => $p !== '');
+        if (count($addrFiltered) >= 2) {
+            $placeSlug = mb_strtolower(end($addrFiltered), 'UTF-8');
             $placeSlug = preg_replace('/[^a-z0-9]+/', '-', $placeSlug);
             $placeSlug = trim($placeSlug, '-');
         }
@@ -120,7 +122,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['user_email'] = $email;
         unset($_SESSION['step1'], $_SESSION['step2']);
 
-        header('Location: dashboard.php');
+        header('Location: /live-preview');
         exit;
     }
 }
@@ -132,6 +134,7 @@ $step1 = $_SESSION['step1'] ?? [];
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Set up your menu style</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -149,7 +152,7 @@ $step1 = $_SESSION['step1'] ?? [];
         <div class="max-w-lg mx-auto px-5 pt-5 pb-3">
             <div class="flex items-center justify-between mb-2">
                 <p class="text-xs font-semibold text-gray-900">Step 2 of 2</p>
-                <a href="register_step1.php" class="text-xs text-gray-400 hover:text-gray-600 transition flex items-center gap-1">
+                <a href="/register" class="text-xs text-gray-400 hover:text-gray-600 transition flex items-center gap-1">
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5"/></svg>
                     Back
                 </a>
@@ -352,7 +355,7 @@ $step1 = $_SESSION['step1'] ?? [];
         <!-- ── Submit (fixed at bottom) ────────────── -->
         <div class="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-100">
             <div class="max-w-lg mx-auto px-5 py-4 flex gap-3">
-                <a href="register_step1.php"
+                <a href="/register"
                    class="flex-none rounded-xl border border-gray-300 px-5 py-3 text-sm font-medium
                           text-gray-700 hover:bg-gray-50 active:scale-[0.98] transition-all">
                     Back

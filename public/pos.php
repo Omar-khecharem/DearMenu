@@ -23,8 +23,8 @@ $themeHex = $themeMap[$restaurant['theme_color']] ?? '#722F37';
 $placeLabels = ['cafe'=>'CAFE','restaurant'=>'RESTAURANT','hotel'=>'HOTEL','bar'=>'BAR','ice_cream'=>'ICE CREAM','juice_corner'=>'JUICE CORNER'];
 $placeLabel  = $placeLabels[$restaurant['place_type']] ?? 'RESTAURANT';
 
-$categories = $db->fetchAll('SELECT id, name FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC', ['rid'=>$rid]);
-$items      = $db->fetchAll('SELECT id, category_id, name, portion_info, price, is_veg, is_available, image_url FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, id ASC', ['rid'=>$rid]);
+$categories = $db->fetchAll('SELECT id, name FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC, id ASC', ['rid'=>$rid]);
+$items      = $db->fetchAll('SELECT id, category_id, name, portion_info, price, is_veg, is_available, image_url FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, sort_order ASC, id ASC', ['rid'=>$rid]);
 $grouped    = [];
 foreach ($items as $item) { $grouped[$item['category_id']][] = $item; }
 
@@ -59,6 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – POS</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -111,7 +112,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
         </nav>
         <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
             <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0"><?= strtoupper(substr($restaurant['name'],0,1)) ?></div>
+                <div class="w-8 h-8 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden border border-gray-200">
+                    <?php if (!empty($restaurant['logo_url'])): ?>
+                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                    <?php else: ?>
+                        <?= strtoupper(substr($restaurant['name'],0,1)) ?>
+                    <?php endif; ?>
+                </div>
                 <div class="min-w-0"><p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'],ENT_QUOTES,'UTF-8') ?></p><p class="text-xs text-gray-400 truncate"><?= $placeLabel ?></p></div>
             </div>
         </div>
@@ -137,7 +144,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
         </nav>
         <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
             <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0"><?= strtoupper(substr($restaurant['name'],0,1)) ?></div>
+                <div class="w-8 h-8 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden border border-gray-200">
+                    <?php if (!empty($restaurant['logo_url'])): ?>
+                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                    <?php else: ?>
+                        <?= strtoupper(substr($restaurant['name'],0,1)) ?>
+                    <?php endif; ?>
+                </div>
                 <div class="min-w-0"><p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'],ENT_QUOTES,'UTF-8') ?></p></div>
             </div>
         </div>

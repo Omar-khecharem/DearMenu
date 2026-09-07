@@ -8,7 +8,7 @@
 session_start();
 require_once __DIR__ . '/config/database.php';
 
-if (empty($_SESSION['user_id'])) { header('Location: login.php'); exit; }
+if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
 
 $db = Database::getInstance();
 $restaurant = $db->fetchOne('SELECT * FROM restaurants WHERE user_id = :uid LIMIT 1', ['uid' => (int)$_SESSION['user_id']]);
@@ -22,8 +22,8 @@ if (!$restaurant) {
     ];
 }
 
-$categories = $db->fetchAll('SELECT * FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC', ['rid' => $restaurant['id']]);
-$allItems = $db->fetchAll('SELECT * FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, id ASC', ['rid' => $restaurant['id']]);
+$categories = $db->fetchAll('SELECT * FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC, id ASC', ['rid' => $restaurant['id']]);
+$allItems = $db->fetchAll('SELECT * FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, sort_order ASC, id ASC', ['rid' => $restaurant['id']]);
 
 $itemsByCategory = [];
 foreach ($allItems as $item) { $itemsByCategory[$item['category_id']][] = $item; }
@@ -42,6 +42,7 @@ $activeNav = 'Live Preview';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -58,6 +59,52 @@ $activeNav = 'Live Preview';
         .sidebar-mobile{transform:translateX(-100%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
         .sidebar-mobile.open{transform:translateX(0)}
 
+        /* Phone frame responsive */
+        .phone-frame {
+            --pw: min(280px, calc(100vw - 40px), calc(100dvh - 140px) * 0.5);
+            --ph: min(560px, calc(100dvh - 100px));
+            width: var(--pw);
+            height: var(--ph);
+            flex-shrink: 0;
+        }
+        /* Fallback for browsers without dvh */
+        @supports not (height: 100dvh) {
+            .phone-frame {
+                --pw: min(280px, calc(100vw - 40px), calc(100vh - 140px) * 0.5);
+                --ph: min(560px, calc(100vh - 100px));
+            }
+        }
+        @media (max-width: 480px) {
+            .phone-frame {
+                --pw: min(260px, calc(100vw - 28px));
+                --ph: calc(100dvh - 24px);
+            }
+            @supports not (height: 100dvh) {
+                .phone-frame {
+                    --ph: calc(100vh - 24px);
+                }
+            }
+            .preview-area {
+                padding: 12px 14px !important;
+                margin: 0 !important;
+                align-items: center !important;
+            }
+        }
+        @media (max-width: 360px) {
+            .phone-frame {
+                --pw: calc(100vw - 24px);
+                --ph: calc(100dvh - 24px);
+            }
+            @supports not (height: 100dvh) {
+                .phone-frame {
+                    --ph: calc(100vh - 24px);
+                }
+            }
+            .preview-area {
+                padding: 10px 12px !important;
+            }
+        }
+
         /* ═══ PHONE MENU ═══ */
         .ph-hero-grad { background: linear-gradient(165deg, <?= $themeHex ?> 0%, <?= $themeHex ?>bb 50%, <?= $themeHex ?>77 100%); }
 
@@ -66,7 +113,7 @@ $activeNav = 'Live Preview';
 
         .ph-card {
             display: flex; flex-direction: row;
-            background: #fff; border-radius: 18px; overflow: hidden;
+            background: #fff; border-radius: 14px; overflow: hidden;
             border: 1px solid rgba(0,0,0,.04);
             box-shadow: 0 1px 3px rgba(0,0,0,.025), 0 4px 14px rgba(0,0,0,.02);
             transition: transform .18s ease;
@@ -75,7 +122,7 @@ $activeNav = 'Live Preview';
         .ph-card:active { transform: scale(.985); }
 
         .ph-card-img {
-            width: 110px; flex-shrink: 0; overflow: hidden; position: relative;
+            width: 80px; flex-shrink: 0; overflow: hidden; position: relative;
         }
         .ph-card-img img { width:100%; height:100%; object-fit:cover; display:block; }
         .ph-card-img::after {
@@ -89,52 +136,53 @@ $activeNav = 'Live Preview';
             background: linear-gradient(145deg, #f5f5f5, #e8e8e8);
         }
 
-        .ph-card-body { flex:1; min-width:0; padding:12px 12px 11px 13px; display:flex; flex-direction:column; }
+        .ph-card-body { flex:1; min-width:0; padding:8px 9px 7px 10px; display:flex; flex-direction:column; }
 
         .ph-card-title {
             font-family:'DM Serif Display',Georgia,serif;
-            font-size:13px; font-weight:400; color:#1a1a1a; line-height:1.22;
+            font-size:11px; font-weight:400; color:#1a1a1a; line-height:1.2;
         }
-        .ph-card-line { width:24px; height:1.5px; border-radius:2px; background:linear-gradient(90deg, <?= $themeHex ?>80, transparent); margin:5px 0 0; }
-        .ph-card-sub { font-size:9px; color:#999; line-height:1.35; margin-top:5px;
+        .ph-card-line { width:20px; height:1.5px; border-radius:2px; background:linear-gradient(90deg, <?= $themeHex ?>80, transparent); margin:3px 0 0; }
+        .ph-card-sub { font-size:8px; color:#999; line-height:1.3; margin-top:3px;
             display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 
-        .ph-card-foot { margin-top:auto; padding-top:8px; display:flex; align-items:flex-end; justify-content:space-between; gap:6px; }
+        .ph-card-foot { margin-top:auto; padding-top:5px; display:flex; align-items:flex-end; justify-content:space-between; gap:4px; }
 
         .ph-price { display:inline-flex; align-items:baseline; gap:1px; }
-        .ph-price .sym { font-family:'Inter',system-ui,sans-serif; font-size:9px; font-weight:700; color:<?= $themeHex ?>; opacity:.6; }
-        .ph-price .val { font-family:'Inter',system-ui,sans-serif; font-size:14px; font-weight:900; letter-spacing:-0.4px; color:<?= $themeHex ?>; }
+        .ph-price .sym { font-family:'Inter',system-ui,sans-serif; font-size:8px; font-weight:700; color:<?= $themeHex ?>; opacity:.6; }
+        .ph-price .val { font-family:'Inter',system-ui,sans-serif; font-size:12px; font-weight:900; letter-spacing:-0.3px; color:<?= $themeHex ?>; }
 
         .ph-btn-add {
-            display:inline-flex; align-items:center; gap:4px;
-            padding:6px 14px 6px 10px; border-radius:10px;
+            display:inline-flex; align-items:center; gap:2px;
+            padding:4px 8px 4px 6px; border-radius:7px;
             font-family:'Inter',system-ui,sans-serif;
-            font-size:9px; font-weight:700; color:#fff; border:none; cursor:pointer;
-            box-shadow:0 2px 10px <?= $themeHex ?>30;
+            font-size:7px; font-weight:700; color:#fff; border:none; cursor:pointer;
+            box-shadow:0 2px 8px <?= $themeHex ?>30;
+            transition: transform .15s ease;
         }
-        .ph-btn-add:active { transform:scale(.9); }
-        .ph-btn-add svg { width:12px; height:12px; flex-shrink:0; }
+        .ph-btn-add:active { transform:scale(.92); }
+        .ph-btn-add svg { width:8px; height:8px; flex-shrink:0; }
 
-        .ph-stepper { display:inline-flex; align-items:center; border-radius:10px; overflow:hidden;
+        .ph-stepper { display:inline-flex; align-items:center; border-radius:7px; overflow:hidden;
             border:1.5px solid <?= $themeHex ?>20; background:<?= $themeHex ?>06; }
-        .ph-stepper button { width:28px; height:28px; display:flex; align-items:center; justify-content:center;
-            font-size:14px; font-weight:700; cursor:pointer; border:none; background:transparent; color:<?= $themeHex ?>; }
+        .ph-stepper button { width:22px; height:22px; display:flex; align-items:center; justify-content:center;
+            font-size:11px; font-weight:700; cursor:pointer; border:none; background:transparent; color:<?= $themeHex ?>; }
         .ph-stepper button:active { background:<?= $themeHex ?>12; }
-        .ph-stepper .ph-qnum { min-width:28px; text-align:center; font-family:'Inter',system-ui,sans-serif;
-            font-size:11px; font-weight:800; color:<?= $themeHex ?>;
-            border-left:1px solid <?= $themeHex ?>15; border-right:1px solid <?= $themeHex ?>15; line-height:28px; }
+        .ph-stepper .ph-qnum { min-width:22px; text-align:center; font-family:'Inter',system-ui,sans-serif;
+            font-size:9px; font-weight:800; color:<?= $themeHex ?>;
+            border-left:1px solid <?= $themeHex ?>15; border-right:1px solid <?= $themeHex ?>15; line-height:22px; }
 
-        .ph-cat-hd { display:flex; align-items:center; gap:8px; padding:20px 14px 6px; }
-        .ph-cat-bar { width:3px; height:16px; border-radius:3px; flex-shrink:0; }
-        .ph-cat-hd h3 { font-family:'DM Serif Display',Georgia,serif; font-size:14px; font-weight:400; }
-        .ph-cat-n { font-size:7px; font-weight:700; padding:2px 7px; border-radius:14px; }
-        .ph-cat-line { height:1px; margin:3px 14px 0; background:linear-gradient(90deg,transparent,rgba(0,0,0,.05),transparent); }
+        .ph-cat-hd { display:flex; align-items:center; gap:6px; padding:14px 10px 4px; }
+        .ph-cat-bar { width:3px; height:13px; border-radius:3px; flex-shrink:0; }
+        .ph-cat-hd h3 { font-family:'DM Serif Display',Georgia,serif; font-size:12px; font-weight:400; }
+        .ph-cat-n { font-size:7px; font-weight:700; padding:2px 6px; border-radius:14px; }
+        .ph-cat-line { height:1px; margin:2px 10px 0; background:linear-gradient(90deg,transparent,rgba(0,0,0,.05),transparent); }
 
         .ph-cart-float {
-            position:absolute; bottom:12px; left:10px; right:10px; z-index:20;
-            background:rgba(17,17,17,.95); backdrop-filter:blur(12px);
-            border-radius:16px; padding:12px; display:none;
-            box-shadow:0 -2px 20px rgba(0,0,0,.3); border:1px solid rgba(255,255,255,.05);
+            position:absolute; bottom:0; left:0; right:0; z-index:20;
+            background:rgba(17,17,17,.97); backdrop-filter:blur(16px);
+            border-radius:0 0 30px 30px; padding:12px 14px; display:none;
+            box-shadow:0 -4px 30px rgba(0,0,0,.4); border-top:1px solid rgba(255,255,255,.06);
         }
         .ph-cart-float.show { display:flex; align-items:center; gap:10px; }
     </style>
@@ -173,7 +221,13 @@ $activeNav = 'Live Preview';
         </nav>
         <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
             <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0"><?= strtoupper(substr($restaurant['name'],0,1)) ?></div>
+                <div class="w-8 h-8 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden border border-gray-200">
+                    <?php if (!empty($restaurant['logo_url'])): ?>
+                        <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
+                    <?php else: ?>
+                        <?= strtoupper(substr($restaurant['name'],0,1)) ?>
+                    <?php endif; ?>
+                </div>
                 <div class="min-w-0">
                     <p class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></p>
                     <p class="text-xs text-gray-400 truncate"><?= $placeLabel ?> · <?= $totalItems ?> items</p>
@@ -206,7 +260,7 @@ $activeNav = 'Live Preview';
     <main class="flex-1 flex flex-col h-screen overflow-hidden">
 
         <!-- Top bar (fixed height) -->
-        <header class="bg-white border-b border-gray-200 px-4 sm:px-8 py-3 sm:py-4 flex items-center justify-between flex-shrink-0 h-14 sm:h-16">
+        <header class="bg-white border-b border-gray-200 px-3 sm:px-8 py-2 sm:py-4 flex items-center justify-between flex-shrink-0 h-12 sm:h-16">
             <div class="flex items-center gap-3">
                 <button onclick="toggleSidebar()" class="lg:hidden p-2 -ml-2 rounded-lg hover:bg-gray-100">
                     <svg class="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -217,9 +271,10 @@ $activeNav = 'Live Preview';
                 </div>
             </div>
             <div class="flex items-center gap-2 sm:gap-3">
-                <a href="/<?= htmlspecialchars($restaurant['slug'] ?? 'demo', ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="hidden sm:inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-                    Open live menu
+                <a href="/<?= htmlspecialchars($restaurant['slug'] ?? 'demo', ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="inline-flex items-center gap-1.5 sm:gap-2 rounded-lg border border-gray-300 px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-50 transition">
+                    <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                    <span class="hidden sm:inline">Open live menu</span>
+                    <span class="sm:hidden">Live</span>
                 </a>
                 <span class="relative flex h-2.5 w-2.5">
                     <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
@@ -229,68 +284,68 @@ $activeNav = 'Live Preview';
         </header>
 
         <!-- Phone preview (fills remaining space, centered) -->
-        <div class="flex-1 flex items-center justify-center bg-gray-50 overflow-hidden">
+        <div class="preview-area flex-1 flex items-center justify-center bg-gray-50 overflow-hidden max-sm:items-stretch max-sm:justify-center">
 
-            <!-- iPhone Frame (smaller, chic) -->
-            <div class="relative flex-shrink-0" style="width:300px; height:min(600px, calc(100vh - 100px));">
-                <div class="absolute inset-0 bg-black rounded-[38px] p-[9px] shadow-2xl border-[3px] border-gray-800">
+            <!-- iPhone Frame (responsive) -->
+            <div class="phone-frame relative flex-shrink-0" style="filter: drop-shadow(0 8px 30px rgba(0,0,0,0.15));">
+                <div class="absolute inset-0 bg-black rounded-[38px] p-[8px] shadow-2xl border-[2.5px] border-gray-800">
                     <!-- Dynamic Island -->
-                    <div class="absolute top-2 left-1/2 -translate-x-1/2 w-[90px] h-[22px] bg-black rounded-full z-10"></div>
+                    <div class="absolute top-2 left-1/2 -translate-x-1/2 w-[80px] h-[20px] bg-black rounded-full z-10"></div>
                     <!-- Screen -->
                     <div class="phone-screen bg-[#FAF7F5] h-full rounded-[30px] overflow-y-auto relative">
 
                         <!-- Hero -->
-                        <div class="relative px-4 pt-10 pb-6" style="background:linear-gradient(165deg, <?= $themeHex ?> 0%, <?= $themeHex ?>bb 50%, <?= $themeHex ?>77 100%)">
-                            <button id="cart-btn" class="absolute top-10 right-3 w-8 h-8 rounded-xl bg-white/15 backdrop-blur-sm flex items-center justify-center transition active:scale-90 border border-white/20 shadow-lg">
-                                <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-                                <span id="cart-count" class="absolute -top-1 -right-1 min-w-[14px] h-[14px] rounded-full bg-white text-[8px] font-bold flex items-center justify-center hidden px-0.5" style="color:<?= $themeHex ?>">0</span>
+                        <div class="relative px-3 pt-8 pb-4" style="background:linear-gradient(165deg, <?= $themeHex ?> 0%, <?= $themeHex ?>bb 50%, <?= $themeHex ?>77 100%)">
+                            <button id="cart-btn" class="absolute top-8 right-2 w-7 h-7 rounded-xl bg-white/15 backdrop-blur-sm flex items-center justify-center transition active:scale-90 border border-white/20 shadow-lg">
+                                <svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+                                <span id="cart-count" class="absolute -top-1 -right-1 min-w-[13px] h-[13px] rounded-full bg-white text-[7px] font-bold flex items-center justify-center hidden px-0.5" style="color:<?= $themeHex ?>">0</span>
                             </button>
-                            <div class="inline-flex items-center gap-1 bg-white/15 backdrop-blur-sm rounded-full px-2.5 py-1 mb-3 border border-white/10">
+                            <div class="inline-flex items-center gap-1 bg-white/15 backdrop-blur-sm rounded-full px-2 py-0.5 mb-2 border border-white/10">
                                 <span class="w-1 h-1 rounded-full bg-green-400"></span>
-                                <span class="text-[7px] tracking-[0.12em] uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
+                                <span class="text-[6px] tracking-[0.12em] uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
                             </div>
-                            <div class="flex items-center gap-2.5">
-                                <div class="w-11 h-11 rounded-[14px] flex items-center justify-center flex-shrink-0 overflow-hidden">
+                            <div class="flex items-center gap-2">
+                                <div class="w-9 h-9 rounded-[12px] flex items-center justify-center flex-shrink-0 overflow-hidden">
                                     <?php if (!empty($restaurant['logo_url'])): ?>
                                         <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-contain">
                                     <?php else: ?>
-                                        <span class="text-lg font-serif text-white font-bold"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></span>
+                                        <span class="text-base font-serif text-white font-bold"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></span>
                                     <?php endif; ?>
                                 </div>
                                 <div class="min-w-0">
-                                    <h2 class="text-[18px] font-serif text-white leading-[1.1] tracking-tight truncate"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></h2>
-                                    <div class="flex items-center gap-1 mt-1">
+                                    <h2 class="text-[15px] font-serif text-white leading-[1.1] tracking-tight truncate"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></h2>
+                                    <div class="flex items-center gap-1 mt-0.5">
                                         <svg class="w-2 h-2 text-white/50 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clip-rule="evenodd"/></svg>
-                                        <p class="text-[8px] text-white/50 truncate"><?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?></p>
+                                        <p class="text-[7px] text-white/50 truncate"><?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?></p>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
                         <!-- Wave -->
-                        <svg class="relative -mt-[1px] w-full" viewBox="0 0 300 12" preserveAspectRatio="none" style="height:10px"><path d="M0,12 C60,3 240,12 300,12 L300,12 L0,12 Z" fill="#FAF7F5"/></svg>
+                        <svg class="relative -mt-[1px] w-full" viewBox="0 0 300 12" preserveAspectRatio="none" style="height:8px"><path d="M0,12 C60,3 240,12 300,12 L300,12 L0,12 Z" fill="#FAF7F5"/></svg>
 
                         <!-- Promo -->
                         <?php if (!empty($restaurant['promo_active']) && !empty($restaurant['promo_text'])): ?>
-                            <div class="mx-3 mt-2 p-2.5 rounded-xl flex items-center gap-2 border" style="background:<?= $themeHex ?>08; border-color:<?= $themeHex ?>15">
-                                <span class="flex-none text-[6px] font-extrabold px-1.5 py-0.5 rounded text-white uppercase" style="background:<?= $themeHex ?>">OFFER</span>
-                                <p class="text-[7.5px] font-medium text-gray-600 leading-snug truncate"><?= htmlspecialchars($restaurant['promo_text'], ENT_QUOTES, 'UTF-8') ?></p>
+                            <div class="mx-2.5 mt-1.5 p-2 rounded-xl flex items-center gap-1.5 border" style="background:<?= $themeHex ?>08; border-color:<?= $themeHex ?>15">
+                                <span class="flex-none text-[5px] font-extrabold px-1.5 py-0.5 rounded text-white uppercase" style="background:<?= $themeHex ?>">OFFER</span>
+                                <p class="text-[6.5px] font-medium text-gray-600 leading-snug truncate"><?= htmlspecialchars($restaurant['promo_text'], ENT_QUOTES, 'UTF-8') ?></p>
                             </div>
                         <?php endif; ?>
 
                         <!-- Category pills -->
                         <?php if (!empty($categories)): ?>
-                            <div class="flex gap-1.5 px-3 mt-3 overflow-x-auto hide-scroll pb-1">
-                                <span class="ph-cat-pill active flex-none px-3 py-1 rounded-full text-[7px] font-bold" style="background:<?= $themeHex ?>; color:#fff">All</span>
+                            <div class="flex gap-1 px-2.5 mt-2 overflow-x-auto hide-scroll pb-0.5">
+                                <span class="ph-cat-pill active flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold" style="background:<?= $themeHex ?>; color:#fff">All</span>
                                 <?php foreach ($categories as $cat): ?>
                                     <?php if (empty($itemsByCategory[$cat['id']])) continue; ?>
-                                    <span class="ph-cat-pill flex-none px-3 py-1 rounded-full text-[7px] font-bold border" style="border-color:<?= $themeHex ?>25; color:<?= $themeHex ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></span>
+                                    <span class="ph-cat-pill flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold border" style="border-color:<?= $themeHex ?>25; color:<?= $themeHex ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></span>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
 
                         <!-- Menu -->
-                        <div class="pb-24">
+                        <div class="pb-20">
                             <?php if (!empty($categories)): ?>
                                 <?php foreach ($categories as $cat): ?>
                                     <?php $catItems = $itemsByCategory[$cat['id']] ?? []; if (empty($catItems)) continue; ?>
@@ -300,7 +355,7 @@ $activeNav = 'Live Preview';
                                         <span class="ph-cat-n" style="background:<?= $themeHex ?>10; color:<?= $themeHex ?>"><?= count($catItems) ?></span>
                                     </div>
                                     <div class="ph-cat-line"></div>
-                                    <div class="px-3 mt-2 space-y-2">
+                                    <div class="px-2.5 mt-1.5 space-y-1.5">
                                     <?php foreach ($catItems as $item): ?>
                                         <?php $hasImg = !empty($item['image_url']); ?>
                                         <div class="ph-card"
@@ -312,7 +367,7 @@ $activeNav = 'Live Preview';
                                                     <img src="<?= htmlspecialchars($item['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" loading="lazy">
                                                 <?php else: ?>
                                                     <div class="no-photo">
-                                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>
+                                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>
                                                     </div>
                                                 <?php endif; ?>
                                             </div>
@@ -342,9 +397,9 @@ $activeNav = 'Live Preview';
                                     </div>
                                 <?php endforeach; ?>
                             <?php else: ?>
-                                <div class="flex flex-col items-center justify-center py-16 text-center px-6">
-                                    <div class="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center mb-2"><svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg></div>
-                                    <p class="text-[9px] font-medium text-gray-400">No items yet</p>
+                                <div class="flex flex-col items-center justify-center py-12 text-center px-4">
+                                    <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center mb-2"><svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg></div>
+                                    <p class="text-[8px] font-medium text-gray-400">No items yet</p>
                                 </div>
                             <?php endif; ?>
                         </div>
@@ -353,15 +408,20 @@ $activeNav = 'Live Preview';
 
                     <!-- Cart float (inside phone) -->
                     <div id="ph-cart-float" class="ph-cart-float">
-                        <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style="background:<?= $themeHex ?>">
+                        <div class="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style="background:<?= $themeHex ?>">
                             <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
                         </div>
                         <div class="flex-1 min-w-0">
-                            <p class="text-white text-[10px] font-bold"><span id="ph-cart-n">0</span> item<span id="ph-cart-pl" class="hidden">s</span></p>
-                            <p class="text-gray-400 text-[8px]">Total: <span id="ph-cart-total" class="font-extrabold text-white">₹0</span></p>
+                            <p class="text-white text-[10px] font-bold leading-tight"><span id="ph-cart-n">0</span> item<span id="ph-cart-pl" class="hidden">s</span> in cart</p>
+                            <p class="text-gray-400 text-[8px] mt-0.5">Total: <span id="ph-cart-total" class="font-extrabold text-white">₹0</span></p>
+                        </div>
+                        <div class="flex-shrink-0 px-3 py-1.5 rounded-lg text-white text-[8px] font-bold uppercase tracking-wider" style="background:<?= $themeHex ?>">
+                            View Cart
                         </div>
                     </div>
             </div><!-- /iPhone frame wrapper -->
+
+        </div><!-- /iPhone outer frame -->
 
         </div><!-- /preview area -->
 

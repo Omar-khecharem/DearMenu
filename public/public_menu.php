@@ -8,13 +8,17 @@
  */
 
 header('Content-Type: text/html; charset=utf-8');
+header('Cache-Control: no-cache, no-store, must-revalidate, max-age=0, s-maxage=0');
+header('Pragma: no-cache');
+header('Expires: 0');
+header('X-LiteSpeed-Cache-Control: no-cache, private');
+header('Vary: Accept-Encoding');
 require_once __DIR__ . '/config/database.php';
 
 $slug  = trim(filter_input(INPUT_GET, 'slug', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? '', '/');
 $table = filter_input(INPUT_GET, 'table', FILTER_VALIDATE_INT);
 
 if ($slug === '') {
-    // Try reading from env or fallback
     $slug = 'starbucks-india';
 }
 
@@ -34,13 +38,13 @@ if (!$restaurant) {
 }
 
 $categories = $db->fetchAll(
-    'SELECT id, name FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC',
+    'SELECT id, name FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC, id ASC',
     ['rid' => $restaurant['id']]
 );
 
 $items = $db->fetchAll(
     'SELECT id, category_id, name, portion_info, price, is_veg, is_available, image_url
-     FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, id ASC',
+     FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, sort_order ASC, id ASC',
     ['rid' => $restaurant['id']]
 );
 
@@ -75,18 +79,114 @@ $whatsappLink = $channel === 'telegram'
 // Initial letter for logo
 $initial = mb_strtoupper(mb_substr($restaurant['name'], 0, 1), 'UTF-8');
 ?>
+<?php
+$metaTitle = htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') . ' | Digital Menu – DearMenu';
+$metaDescription = htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') . ' – Explore the full menu at ' . htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') . '. Browse dishes, prices & order directly via ' . ucfirst($channel) . '. Contactless QR menu by DearMenu.';
+$ogImage = !empty($restaurant['logo_url']) ? htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') : 'https://dearmenu.com/og-default.png';
+$canonicalUrl = 'https://dearmenu.com/' . htmlspecialchars($restaurant['slug'], ENT_QUOTES, 'UTF-8');
+$restaurantType = $restaurant['place_type'] ?? 'restaurant';
+?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" prefix="og: https://ogp.me/ns#">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+
+    <!-- Primary SEO Meta Tags -->
+    <title><?= $metaTitle ?></title>
+    <meta name="description" content="<?= $metaDescription ?>">
+    <meta name="keywords" content="<?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?>, menu, <?= $restaurantType ?>, food, order online, digital menu, QR code menu, DearMenu, <?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?>">
+    <meta name="author" content="DearMenu">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+    <link rel="canonical" href="<?= $canonicalUrl ?>">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="restaurant">
+    <meta property="og:url" content="<?= $canonicalUrl ?>">
+    <meta property="og:title" content="<?= $metaTitle ?>">
+    <meta property="og:description" content="<?= $metaDescription ?>">
+    <meta property="og:image" content="<?= $ogImage ?>">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="<?= $metaTitle ?>">
+    <meta property="og:site_name" content="DearMenu">
+    <meta property="og:locale" content="en_US">
+    <meta property="restaurant:contact_phone" content="<?= htmlspecialchars($restaurant['phone_number'], ENT_QUOTES, 'UTF-8') ?>">
+    <meta property="restaurant:street_address" content="<?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?>">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="<?= $metaTitle ?>">
+    <meta name="twitter:description" content="<?= $metaDescription ?>">
+    <meta name="twitter:image" content="<?= $ogImage ?>">
+    <meta name="twitter:image:alt" content="<?= $metaTitle ?>">
+    <meta name="twitter:site" content="@DearMenu">
+
+    <!-- Mobile & PWA -->
     <meta name="theme-color" content="<?= $theme ?>">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></title>
+    <meta name="apple-mobile-web-app-title" content="<?= $metaTitle ?>">
+    <link rel="manifest" href="/manifest.json">
+
+    <!-- Preconnect for Performance -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- JSON-LD Structured Data: Restaurant + Menu -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "Restaurant",
+        "name": <?= json_encode($restaurant['name']) ?>,
+        "description": <?= json_encode(strip_tags($metaDescription)) ?>,
+        "url": <?= json_encode($canonicalUrl) ?>,
+        "telephone": <?= json_encode($restaurant['phone_number']) ?>,
+        "address": {
+            "@type": "PostalAddress",
+            "streetAddress": <?= json_encode($restaurant['address']) ?>,
+            "addressCountry": "IN"
+        },
+        "servesCuisine": <?= json_encode(ucfirst($restaurantType)) ?>,
+        "hasMenu": {
+            "@type": "Menu",
+            "name": <?= json_encode($restaurant['name'] . ' Menu') ?>,
+            "description": <?= json_encode('Full menu for ' . $restaurant['name']) ?>,
+            "hasMenuSection": [
+                <?php
+                $menuSections = [];
+                foreach ($categories as $cat) {
+                    $catItems = $grouped[$cat['id']] ?? [];
+                    if (empty($catItems)) continue;
+                    $items = [];
+                    foreach ($catItems as $item) {
+                        $items[] = [
+                            "@type" => "MenuItem",
+                            "name" => $item['name'],
+                            "description" => $item['portion_info'] ?? $item['name'],
+                            "offers" => [
+                                "@type" => "Offer",
+                                "price" => $item['price'],
+                                "priceCurrency" => "INR",
+                                "availability" => "https://schema.org/InStock"
+                            ],
+                            "image" => !empty($item['image_url']) ? $item['image_url'] : null
+                        ];
+                    }
+                    $menuSections[] = [
+                        "@type" => "MenuSection",
+                        "name" => $cat['name'],
+                        "hasMenuItem" => $items
+                    ];
+                }
+                echo json_encode($menuSections, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                ?>
+            ]
+        }
+    }
+    </script>
+
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
@@ -235,6 +335,36 @@ $initial = mb_strtoupper(mb_substr($restaurant['name'], 0, 1), 'UTF-8');
             border-left: 1px solid <?= $theme ?>15;
             border-right: 1px solid <?= $theme ?>15;
             line-height: 38px;
+        }
+
+        /* ═══ MOBILE OPTIMIZATIONS ═══ */
+        @media (max-width: 480px) {
+            .mcard-img { width: 110px; }
+            .mcard { border-radius: 16px; }
+            .mcard-body { padding: 12px 12px 10px 14px; }
+            .mcard-title { font-size: 15px; }
+            .mcard-price .val { font-size: 18px; }
+            .mcard-price .sym { font-size: 11px; }
+
+            .btn-add {
+                padding: 7px 14px 7px 11px;
+                border-radius: 10px;
+                font-size: 11px; font-weight: 700;
+                gap: 4px;
+                box-shadow: 0 3px 12px <?= $theme ?>30;
+            }
+            .btn-add .bag-icon { width: 13px; height: 13px; }
+
+            .qty-pill { border-radius: 10px; border-width: 1.5px; }
+            .qty-pill button {
+                width: 30px; height: 30px;
+                font-size: 16px; font-weight: 700;
+            }
+            .qty-pill .qnum {
+                min-width: 32px;
+                font-size: 13px; font-weight: 800;
+                line-height: 30px;
+            }
         }
 
         /* ═══ Category ═══ */

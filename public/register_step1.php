@@ -7,8 +7,15 @@
 
 session_start();
 
+// Generate CSRF token if not present
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
 $errors = [];
 $values = [
+    'email'           => '',
+    'password'        => '',
     'restaurant_name' => '',
     'address'         => '',
     'country'         => 'India',
@@ -32,10 +39,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($values['phone_number'] === '') {
         $errors[] = 'Phone number is required.';
     }
+    if ($values['email'] === '' || !filter_var($values['email'], FILTER_VALIDATE_EMAIL)) {
+        $errors[] = 'A valid email address is required.';
+    }
+    if (strlen($values['password']) < 8) {
+        $errors[] = 'Password must be at least 8 characters.';
+    }
 
     if (empty($errors)) {
         $_SESSION['step1'] = $values;
-        header('Location: register_step2.php');
+        header('Location: /register/step2');
         exit;
     }
 }
@@ -52,6 +65,7 @@ if ($prev) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Tell us about your place</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -66,7 +80,7 @@ if ($prev) {
         <div class="max-w-lg mx-auto px-5 pt-5 pb-3">
             <div class="flex items-center justify-between mb-2">
                 <p class="text-xs font-semibold text-gray-900">Step 1 of 2</p>
-                <a href="login.php" class="text-xs text-gray-400 hover:text-gray-600 transition">Already have an account?</a>
+                <a href="/login" class="text-xs text-gray-400 hover:text-gray-600 transition">Already have an account?</a>
             </div>
             <div class="w-full h-1 bg-gray-200 rounded-full overflow-hidden">
                 <div class="h-full bg-gray-900 rounded-full transition-all duration-500" style="width:50%"></div>
@@ -76,6 +90,7 @@ if ($prev) {
 
     <!-- ── Form ───────────────────────────────────── -->
     <form method="POST" action="" class="max-w-lg mx-auto px-5 pb-32">
+        <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
 
         <!-- Errors -->
         <?php if ($errors): ?>
@@ -94,6 +109,26 @@ if ($prev) {
         <p class="mt-1 text-sm text-gray-500 leading-relaxed">
             This appears on your live menu. You can change it all later.
         </p>
+
+        <!-- ── Email ─────────────────────────────── -->
+        <label class="block mt-6 text-xs font-semibold text-gray-700 mb-1.5" for="email">
+            Email address
+        </label>
+        <input id="email" name="email" type="email" required
+               value="<?= htmlspecialchars($values['email'], ENT_QUOTES, 'UTF-8') ?>"
+               placeholder="you@example.com"
+               class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
+                      placeholder:text-gray-400 transition">
+
+        <!-- ── Password ──────────────────────────── -->
+        <label class="block mt-4 text-xs font-semibold text-gray-700 mb-1.5" for="password">
+            Password
+        </label>
+        <input id="password" name="password" type="password" required minlength="8"
+               value="<?= htmlspecialchars($values['password'], ENT_QUOTES, 'UTF-8') ?>"
+               placeholder="Min. 8 characters"
+               class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
+                      placeholder:text-gray-400 transition">
 
         <!-- ── Restaurant Name ─────────────────────── -->
         <label class="block mt-6 text-xs font-semibold text-gray-700 mb-1.5" for="restaurant_name">
@@ -224,7 +259,7 @@ if ($prev) {
         <!-- ── Nav buttons ─────────────────────────── -->
         <div class="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-100">
             <div class="max-w-lg mx-auto px-5 py-4 flex gap-3">
-                <a href="login.php"
+                <a href="/login"
                    class="flex-none rounded-xl border border-gray-300 px-5 py-3 text-sm font-medium
                           text-gray-700 hover:bg-gray-50 active:scale-[0.98] transition-all">
                     Back

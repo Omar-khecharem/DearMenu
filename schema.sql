@@ -3,11 +3,8 @@
 -- MySQL 8.0+ | Engine: InnoDB
 -- ============================================================
 
-CREATE DATABASE IF NOT EXISTS dearmenu
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
 
-USE dearmenu;
+USE u514769775_dearmenu;
 
 -- ------------------------------------------------------------
 -- 1. USERS
@@ -41,6 +38,7 @@ CREATE TABLE restaurants (
     theme_color     ENUM('forest','terracotta','charcoal','wine','ocean','amber') NOT NULL DEFAULT 'wine',
     promo_active    BOOLEAN NOT NULL DEFAULT TRUE,
     promo_text      TEXT NULL,
+    logo_url        VARCHAR(500) NULL,
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_restaurants_slug (slug),
     CONSTRAINT fk_restaurants_user
@@ -71,6 +69,7 @@ CREATE TABLE menu_items (
     price         DECIMAL(10,2) NOT NULL,
     is_veg        BOOLEAN NOT NULL DEFAULT TRUE,
     is_available  BOOLEAN NOT NULL DEFAULT TRUE,
+    image_url     VARCHAR(500) NULL,
     CONSTRAINT fk_menu_items_category
         FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
     CONSTRAINT fk_menu_items_restaurant

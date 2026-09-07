@@ -41,6 +41,7 @@ CREATE TABLE restaurants (
     theme_color     ENUM('forest','terracotta','charcoal','wine','ocean','amber') NOT NULL DEFAULT 'wine',
     promo_active    BOOLEAN NOT NULL DEFAULT TRUE,
     promo_text      TEXT NULL,
+    logo_url        VARCHAR(500) NULL,
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_restaurants_slug (slug),
     CONSTRAINT fk_restaurants_user
@@ -71,6 +72,7 @@ CREATE TABLE menu_items (
     price         DECIMAL(10,2) NOT NULL,
     is_veg        BOOLEAN NOT NULL DEFAULT TRUE,
     is_available  BOOLEAN NOT NULL DEFAULT TRUE,
+    image_url     VARCHAR(500) NULL,
     CONSTRAINT fk_menu_items_category
         FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
     CONSTRAINT fk_menu_items_restaurant
@@ -90,6 +92,23 @@ CREATE TABLE tables (
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
+-- 6. ORDERS
+-- ------------------------------------------------------------
+CREATE TABLE orders (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    restaurant_id INT UNSIGNED NOT NULL,
+    table_number  INT UNSIGNED NULL,
+    items         JSON NOT NULL,
+    total         DECIMAL(10,2) NOT NULL DEFAULT 0,
+    status        ENUM('pending','confirmed','preparing','ready','completed','cancelled') NOT NULL DEFAULT 'pending',
+    notes         TEXT NULL,
+    created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_orders_restaurant
+        FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
 -- INDEXES (performance)
 -- ------------------------------------------------------------
 CREATE INDEX idx_categories_restaurant   ON categories(restaurant_id);
@@ -97,3 +116,5 @@ CREATE INDEX idx_menu_items_restaurant   ON menu_items(restaurant_id);
 CREATE INDEX idx_menu_items_category     ON menu_items(category_id);
 CREATE INDEX idx_menu_items_available    ON menu_items(restaurant_id, is_available);
 CREATE INDEX idx_restaurants_user        ON restaurants(user_id);
+CREATE INDEX idx_orders_restaurant       ON orders(restaurant_id);
+CREATE INDEX idx_orders_status           ON orders(status);

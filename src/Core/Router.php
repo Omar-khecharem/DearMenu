@@ -127,8 +127,8 @@ final class Router
      */
     private function toRegex(string $pattern): string
     {
-        // Escape literal dots, etc.
-        $regex = preg_replace('/\.+/', '\\.', $pattern);
+        // Escape literal dots (not already-escaped ones)
+        $regex = preg_replace('/(?<!\\\\)\./', '\\.', $pattern);
 
         // Replace {param} with named capture group
         $regex = preg_replace('/\{([a-zA-Z_]+)\}/', '(?P<$1>[^/]+)', $regex);

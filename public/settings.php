@@ -9,10 +9,33 @@ session_start();
 
 require_once __DIR__ . '/config/database.php';
 
+// Generate CSRF token if not present
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
 // ── Auth gate ──────────────────────────────────────────
 if (empty($_SESSION['user_id'])) {
-    header('Location: login.php');
+    header('Location: /login');
     exit;
+}
+
+// ── CSRF verification for POST requests ────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfToken = $_POST['_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+        // For AJAX requests, return JSON error
+        if (str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json')
+            || !empty($_SERVER['HTTP_X_REQUESTED_WITH'])) {
+            header('Content-Type: application/json');
+            http_response_code(419);
+            echo json_encode(['ok' => false, 'err' => 'CSRF token mismatch']);
+            exit;
+        }
+        http_response_code(419);
+        echo 'CSRF token validation failed.';
+        exit;
+    }
 }
 
 $db = Database::getInstance();
@@ -192,6 +215,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Settings</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -253,7 +277,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
         </nav>
         <div class="px-4 py-4 border-t border-gray-100 flex-shrink-0">
             <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden">
+                <div class="w-8 h-8 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden border border-gray-200">
                     <?php if (!empty($restaurant['logo_url'])): ?>
                         <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover">
                     <?php else: ?>
@@ -378,6 +402,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                 <h2 class="text-sm font-bold text-gray-900 mb-5">Profile</h2>
                 <form method="POST" action="">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="update_profile">
 
                     <div class="space-y-4">
@@ -430,6 +455,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                 <h2 class="text-sm font-bold text-gray-900 mb-5">Promotions & Ads</h2>
                 <form method="POST" action="">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="update_promo">
                     <div class="flex items-center justify-between mb-4">
                         <span class="text-sm text-gray-700">Enable promotional banner</span>
@@ -459,6 +485,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                 <h2 class="text-sm font-bold text-gray-900 mb-5">Currency</h2>
                 <form method="POST" action="">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="update_currency">
                     <select name="currency"
                             class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
@@ -552,6 +579,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
 
             <!-- ═══════ Sign out ═══════ -->
             <form method="POST" action="">
+                <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="action" value="signout">
                 <button type="submit"
                         class="w-full border border-red-200 text-red-600 text-sm font-semibold rounded-xl py-3 hover:bg-red-50 transition">
@@ -566,6 +594,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
     (() => {
         'use strict';
 
+        var CSRF_TOKEN = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;
         var toastTimer;
         function showToast(msg) {
             var el = document.getElementById('toast');
@@ -625,7 +654,8 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                 fetch('/settings', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: 'action=update_theme&theme_color=' + encodeURIComponent(color)
+                    body: 'action=update_theme&theme_color=' + encodeURIComponent(color) + '&_token=' + encodeURIComponent(CSRF_TOKEN),
+                    credentials: 'same-origin'
                 })
                 .then(function(r) { return r.json(); })
                 .then(function(data) {
@@ -677,8 +707,9 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
             var fd = new FormData();
             fd.append('action', 'upload_logo');
             fd.append('logo', file);
+            fd.append('_token', CSRF_TOKEN);
             if (logoSpinner) logoSpinner.classList.remove('hidden');
-            fetch('/settings', { method: 'POST', body: fd })
+            fetch('/settings', { method: 'POST', body: fd, credentials: 'same-origin' })
                 .then(function(r) { return r.json(); })
                 .then(function(d) {
                     if (logoSpinner) logoSpinner.classList.add('hidden');
@@ -730,7 +761,8 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                 if (!confirm('Remove the restaurant logo?')) return;
                 var fd = new FormData();
                 fd.append('action', 'remove_logo');
-                fetch('/settings', { method: 'POST', body: fd })
+                fd.append('_token', CSRF_TOKEN);
+            fetch('/settings', { method: 'POST', body: fd, credentials: 'same-origin' })
                     .then(function(r) { return r.json(); })
                     .then(function(d) {
                         if (d.ok) {

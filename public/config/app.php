@@ -16,7 +16,7 @@ return [
     'version'     => '1.0.0',
     'env'         => getenv('APP_ENV') ?: 'production',  // production | development
     'debug'       => (bool)(getenv('APP_DEBUG') ?: false),
-    'base_url'    => getenv('APP_URL') ?: 'https://DearMenu.app',
+    'base_url'    => getenv('APP_URL') ?: 'https://dearmenu.com',
     'timezone'    => 'Asia/Kolkata',
 
     // ── Database ─────────────────────────────────────
@@ -39,7 +39,7 @@ return [
     'google' => [
         'client_id'     => getenv('GOOGLE_CLIENT_ID') ?: '',
         'client_secret' => getenv('GOOGLE_CLIENT_SECRET') ?: '',
-        'redirect_uri'  => getenv('GOOGLE_REDIRECT_URI') ?: 'https://DearMenu.app/auth/google/callback',
+        'redirect_uri'  => getenv('GOOGLE_REDIRECT_URI') ?: 'https://dearmenu.com/auth/google/callback',
     ],
 
     // ── QR Code ──────────────────────────────────────

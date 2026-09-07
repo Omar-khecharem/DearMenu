@@ -1,0 +1,42 @@
+# ═══════════════════════════════════════════════════════════════
+# DearMenu – robots.txt
+# Enterprise SEO Configuration
+# ═══════════════════════════════════════════════════════════════
+
+User-agent: *
+Allow: /
+Disallow: /login
+Disallow: /register
+Disallow: /register_step1.php
+Disallow: /register_step2.php
+Disallow: /dashboard
+Disallow: /menu-builder
+Disallow: /menu_builder.php
+Disallow: /pos
+Disallow: /orders
+Disallow: /settings
+Disallow: /qr-codes
+Disallow: /qr_code.php
+Disallow: /config/
+Disallow: /auth/
+Disallow: /setup.php
+Disallow: /test.php
+Disallow: /_pos_order_panel.php
+Disallow: /uploads/
+
+# Sitemaps
+Sitemap: https://dearmenu.com/sitemap.xml
+
+# Crawl-delay
+User-agent: Googlebot
+Crawl-delay: 0
+
+User-agent: Bingbot
+Crawl-delay: 1
+
+User-agent: Yandex
+Crawl-delay: 2
+
+# Allow all SEO-friendly slugs
+User-agent: *
+Allow: /*

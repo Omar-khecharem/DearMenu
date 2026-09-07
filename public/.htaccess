@@ -1,15 +1,160 @@
+# ═══════════════════════════════════════════════════════════════
+# DearMenu – Apache Configuration
+# Enterprise SEO + Performance + Security
+# ═══════════════════════════════════════════════════════════════
+
 RewriteEngine On
 
-# Force HTTPS (disable for local dev)
-# RewriteCond %{HTTPS} off
-# RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+# ── Force HTTPS ──────────────────────────────────────────────
+RewriteCond %{HTTPS} off
+RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
-# Serve existing files directly
+# ── Force WWW (uncomment if preferred) ──────────────────────
+# RewriteCond %{HTTP_HOST} !^www\. [NC]
+# RewriteRule ^(.*)$ https://www.%{HTTP_HOST}/$1 [L,R=301]
+
+# ── Serve existing files/dirs directly ──────────────────────
 RewriteCond %{REQUEST_FILENAME} -f [OR]
 RewriteCond %{REQUEST_FILENAME} -d
 RewriteRule ^ - [L]
 
-# Public menu: /{slug} → public_menu.php?slug={slug}
+# ── Resolve PHP files without extension ─────────────────────
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule ^([a-z0-9\-]+)/?$ public_menu.php?slug=$1 [L,QSA]
+RewriteCond %{REQUEST_FILENAME}.php -f
+RewriteRule ^(.+)$ $1.php [L]
+
+# ── Admin/auth routes -> index.php ──────────────────────────
+RewriteCond %{REQUEST_URI} ^/(login|logout|register|register/step2|dashboard|live-preview|settings|qr-codes|menu-builder|menu_builder|pos|orders)(/|$)
+RewriteRule ^ /index.php [L,QSA]
+
+# ── Public menu slugs -> public_menu.php?slug=$1 ───────────
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^([a-z0-9\-]+)/?$ /public_menu.php?slug=$1 [L,QSA]
+
+# ── Root -> index.php ───────────────────────────────────────
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^$ /index.php [L]
+
+# ═══════════════════════════════════════════════════════════════
+# SECURITY HEADERS
+# ═══════════════════════════════════════════════════════════════
+<IfModule mod_headers.c>
+    # Disable LiteSpeed cache for all PHP pages
+    Header set Cache-Control "private, no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+    Header set X-LiteSpeed-Cache-Control "no-cache, private"
+
+    # Clickjacking protection
+    Header always set X-Frame-Options "SAMEORIGIN" env=!MODSEC
+    
+    # MIME type sniffing protection
+    Header always set X-Content-Type-Options "nosniff" env=!MODSEC
+    
+    # XSS Protection
+    Header always set X-XSS-Protection "1; mode=block" env=!MODSEC
+    
+    # Referrer Policy (SEO-friendly: share full URL on same-origin, origin on cross-origin)
+    Header always set Referrer-Policy "strict-origin-when-cross-origin" env=!MODSEC
+    
+    # Permissions Policy
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()" env=!MODSEC
+    
+    # Content Security Policy (relaxed for CDN)
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self';" env=!MODSEC
+    
+    # HSTS (enable after confirming HTTPS works)
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" env=!MODSEC
+</IfModule>
+
+# ═══════════════════════════════════════════════════════════════
+# BROWSER CACHING
+# ═══════════════════════════════════════════════════════════════
+<IfModule mod_expires.c>
+    ExpiresActive On
+    
+    # Images - 1 year
+    ExpiresByType image/jpeg "access plus 1 year"
+    ExpiresByType image/png "access plus 1 year"
+    ExpiresByType image/gif "access plus 1 year"
+    ExpiresByType image/webp "access plus 1 year"
+    ExpiresByType image/svg+xml "access plus 1 year"
+    ExpiresByType image/x-icon "access plus 1 year"
+    
+    # Fonts - 1 year
+    ExpiresByType font/woff "access plus 1 year"
+    ExpiresByType font/woff2 "access plus 1 year"
+    ExpiresByType font/ttf "access plus 1 year"
+    
+    # CSS/JS - 1 month
+    ExpiresByType text/css "access plus 1 month"
+    ExpiresByType application/javascript "access plus 1 month"
+    ExpiresByType text/javascript "access plus 1 month"
+    
+    # HTML - dynamic content, never cache
+    ExpiresByType text/html "access plus 0 seconds"
+    
+    # XML - 1 hour
+    ExpiresByType application/xml "access plus 1 hour"
+    ExpiresByType application/json "access plus 1 hour"
+</IfModule>
+
+# ═══════════════════════════════════════════════════════════════
+# COMPRESSION (GZIP)
+# ═══════════════════════════════════════════════════════════════
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html
+    AddOutputFilterByType DEFLATE text/css
+    AddOutputFilterByType DEFLATE text/javascript
+    AddOutputFilterByType DEFLATE text/xml
+    AddOutputFilterByType DEFLATE text/plain
+    AddOutputFilterByType DEFLATE application/javascript
+    AddOutputFilterByType DEFLATE application/x-javascript
+    AddOutputFilterByType DEFLATE application/json
+    AddOutputFilterByType DEFLATE application/xml
+    AddOutputFilterByType DEFLATE image/svg+xml
+    AddOutputFilterByType DEFLATE font/woff
+    AddOutputFilterByType DEFLATE font/woff2
+</IfModule>
+
+# ═══════════════════════════════════════════════════════════════
+# BLOCK SENSITIVE FILES
+# ═══════════════════════════════════════════════════════════════
+<IfModule mod_rewrite.c>
+    # Block access to sensitive files
+    RewriteRule ^\.env - [F,L]
+    RewriteRule ^composer\.(json|lock) - [F,L]
+    RewriteRule ^\.git - [F,L]
+    RewriteRule ^hash\.txt - [F,L]
+    RewriteRule ^cleanup\.py - [F,L]
+    RewriteRule ^deploy_ftp\.py - [F,L]
+    RewriteRule ^deploy_fix\.py - [F,L]
+    RewriteRule ^start\.bat - [F,L]
+    RewriteRule ^router\.php - [F,L]
+    RewriteRule ^schema\.sql - [F,L]
+    RewriteRule ^update\.sql - [F,L]
+</IfModule>
+
+# ═══════════════════════════════════════════════════════════════
+# CUSTOM ERROR PAGES
+# ═══════════════════════════════════════════════════════════════
+ErrorDocument 403 /403.html
+ErrorDocument 404 /404.html
+ErrorDocument 500 /500.html
+
+# ═══════════════════════════════════════════════════════════════
+# PERFORMANCE TWEAKS
+# ═══════════════════════════════════════════════════════════════
+# Enable KeepAlive
+<IfModule mod_headers.c>
+    Header set Connection keep-alive
+</IfModule>
+
+# FileETag removal (use Cache-Control instead)
+<IfModule mod_headers.c>
+    Header unset ETag
+</IfModule>
+FileETag None
