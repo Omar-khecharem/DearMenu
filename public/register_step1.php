@@ -67,6 +67,7 @@ if ($prev) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Tell us about your place</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         .input-focus { transition: border-color 0.15s, box-shadow 0.15s; }

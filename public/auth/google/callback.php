@@ -3,14 +3,17 @@
  * Google OAuth – Callback
  * Handles the response from Google, creates/finds user, logs in
  */
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 
 require_once __DIR__ . '/../../config/database.php';
 
 $config = require __DIR__ . '/config.php';
 
 // ─── Validate state ───────────────────────────────────
-if (!isset($_GET['state']) || !isset($_SESSION['google_state']) || $_GET['state'] !== $_SESSION['google_state']) {
+if (!isset($_GET['state']) || !isset($_SESSION['google_state']) || !hash_equals($_SESSION['google_state'], $_GET['state'] ?? '')) {
+    unset($_SESSION['google_state']);
     header('Location: /login?error=invalid_state');
     exit;
 }
@@ -39,7 +42,7 @@ if (isset($tokenResponse['error'])) {
 // ─── Get user info from Google ────────────────────────
 $userInfo = requestUserInfo($tokenResponse['access_token']);
 
-if (!isset($userInfo['email'])) {
+if (!isset($userInfo['id']) || !isset($userInfo['email'])) {
     header('Location: /login?error=no_email');
     exit;
 }
@@ -48,19 +51,33 @@ if (!isset($userInfo['email'])) {
 $db = Database::getInstance();
 
 $existingUser = $db->fetchOne(
-    'SELECT id, email FROM users WHERE email = :e LIMIT 1',
-    ['e' => $userInfo['email']]
+    'SELECT id, email FROM users WHERE google_id = :gid LIMIT 1',
+    ['gid' => $userInfo['id']]
 );
+
+if (!$existingUser) {
+    $existingUser = $db->fetchOne(
+        'SELECT id, email FROM users WHERE email = :e LIMIT 1',
+        ['e' => $userInfo['email']]
+    );
+
+    if ($existingUser) {
+        $db->query(
+            'UPDATE users SET google_id = :gid WHERE id = :id',
+            ['gid' => $userInfo['id'], 'id' => $existingUser['id']]
+        );
+    }
+}
 
 if ($existingUser) {
     $userId = (int)$existingUser['id'];
 } else {
-    // Create new user (no password needed for Google users)
-    $db->execute(
-        'INSERT INTO users (email, password_hash, created_at) VALUES (:e, :p, NOW())',
+    $db->query(
+        'INSERT INTO users (email, password_hash, google_id, created_at) VALUES (:e, :p, :g, NOW())',
         [
             'e' => $userInfo['email'],
             'p' => password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT),
+            'g' => $userInfo['id'],
         ]
     );
     $userId = (int)$db->lastInsertId();
@@ -77,7 +94,7 @@ $hasRestaurant = $db->fetchOne(
 );
 
 if ($hasRestaurant) {
-    header('Location: /live-preview');
+    header('Location: /dashboard');
 } else {
     header('Location: /register');
 }
@@ -92,6 +109,8 @@ function requestToken(string $code, array $config): array
     curl_setopt_array($ch, [
         CURLOPT_POST           => true,
         CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 30,
+        CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_POSTFIELDS     => http_build_query([
             'code'          => $code,
             'client_id'     => $config['client_id'],
@@ -102,7 +121,7 @@ function requestToken(string $code, array $config): array
     ]);
     $response = curl_exec($ch);
     curl_close($ch);
-    return json_decode($response, true) ?: [];
+    return json_decode((string)$response, true) ?: [];
 }
 
 function requestUserInfo(string $accessToken): array
@@ -111,8 +130,10 @@ function requestUserInfo(string $accessToken): array
     curl_setopt_array($ch, [
         CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $accessToken],
         CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 30,
+        CURLOPT_SSL_VERIFYPEER => true,
     ]);
     $response = curl_exec($ch);
     curl_close($ch);
-    return json_decode($response, true) ?: [];
+    return json_decode((string)$response, true) ?: [];
 }

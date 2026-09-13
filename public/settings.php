@@ -217,6 +217,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Settings</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -591,10 +592,10 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
         </div><!-- /scrollable content -->
     </main>
     <script>
+    var CSRF_TOKEN = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;
     (() => {
         'use strict';
 
-        var CSRF_TOKEN = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;
         var toastTimer;
         function showToast(msg) {
             var el = document.getElementById('toast');

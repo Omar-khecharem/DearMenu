@@ -1,62 +1,129 @@
 <?php
-/**
- * DearMenu – Dynamic Sitemap Generator
- * 
- * Generates a sitemap.xml with all active restaurant slugs
- * for maximum search engine discoverability.
- * 
- * Usage: https://dearmenu.com/sitemap.xml
- */
-
 declare(strict_types=1);
+
+/**
+ * DearMenu – Enterprise Sitemap.xml
+ * Image Sitemap · Proper priorities · Hierarchy
+ *
+ * Generated dynamically from DB with 1-hour cache
+ */
 
 header('Content-Type: application/xml; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: public, max-age=3600, s-maxage=3600');
+header('X-Robots-Tag: index, follow');
 
 require_once __DIR__ . '/config/database.php';
 
-$db = Database::getInstance();
-
-$base = 'https://dearmenu.com';
+$db     = Database::getInstance();
+$base   = 'https://dearmenu.com';
+$today  = date('Y-m-d');
 
 try {
+    // ── 1. All restaurant public menu pages ────────────────
     $restaurants = $db->fetchAll(
-        'SELECT slug, updated_at FROM restaurants WHERE slug IS NOT NULL AND slug != "" ORDER BY updated_at DESC'
+        'SELECT r.id, r.slug, r.name, r.logo_url,
+                COALESCE(r.created_at, NOW()) AS lastmod,
+                COUNT(mi.id) AS item_count
+         FROM restaurants r
+         LEFT JOIN menu_items mi ON mi.restaurant_id = r.id AND mi.is_available = 1
+         WHERE r.slug IS NOT NULL AND r.slug != ""
+         GROUP BY r.id, r.slug, r.name, r.logo_url, r.created_at
+         ORDER BY r.id ASC'
     );
-} catch (Exception $e) {
+
+    // ── 2. Menu item images per restaurant ─────────────────
+    $allImages = $db->fetchAll(
+        'SELECT mi.restaurant_id, mi.name AS item_name, mi.image_url,
+                r.slug AS restaurant_slug
+         FROM menu_items mi
+         INNER JOIN restaurants r ON r.id = mi.restaurant_id
+         WHERE mi.image_url IS NOT NULL AND mi.image_url != ""
+           AND mi.is_available = 1
+           AND r.slug IS NOT NULL AND r.slug != ""
+         ORDER BY mi.restaurant_id ASC'
+    );
+
+    $imagesByRestaurant = [];
+    foreach ($allImages as $img) {
+        $imagesByRestaurant[$img['restaurant_id']][] = $img;
+    }
+
+    // ── 3. Restaurant logos ────────────────────────────────
+    $logosById = [];
+    foreach ($restaurants as $r) {
+        if (!empty($r['logo_url'])) {
+            $logosById[$r['id']] = $r['logo_url'];
+        }
+    }
+
+} catch (Throwable $e) {
+    error_log('Sitemap error: ' . $e->getMessage());
     $restaurants = [];
+    $imagesByRestaurant = [];
+    $logosById = [];
 }
 
-echo '<?xml version="1.0" encoding="UTF-8"?>';
-?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+// ── Build XML ───────────────────────────────────────────
+$lines = [];
+$lines[] = '<?xml version="1.0" encoding="UTF-8"?>';
+$lines[] = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+$lines[] = '        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">';
+$lines[] = '';
 
-    <!-- Homepage -->
-    <url>
-        <loc><?= $base ?>/</loc>
-        <lastmod><?= date('Y-m-d') ?></lastmod>
-        <changefreq>weekly</changefreq>
-        <priority>1.0</priority>
-    </url>
+// ── Homepage ────────────────────────────────────────────
+$lines[] = '  <url>';
+$lines[] = '    <loc>' . $base . '/</loc>';
+$lines[] = '    <lastmod>' . $today . '</lastmod>';
+$lines[] = '    <changefreq>daily</changefreq>';
+$lines[] = '    <priority>1.0</priority>';
+$lines[] = '  </url>';
+$lines[] = '';
 
-    <!-- Login / Register (low priority) -->
-    <url>
-        <loc><?= $base ?>/login</loc>
-        <lastmod><?= date('Y-m-d') ?></lastmod>
-        <changefreq>monthly</changefreq>
-        <priority>0.3</priority>
-    </url>
+// ── Restaurant pages ────────────────────────────────────
+foreach ($restaurants as $r) {
+    $slug     = htmlspecialchars($r['slug'], ENT_XML1, 'UTF-8');
+    $name     = htmlspecialchars($r['name'], ENT_XML1, 'UTF-8');
+    $ts       = @strtotime($r['lastmod']);
+    $lastmod  = $ts ? date('Y-m-d', $ts) : $today;
+    $hasItems = (int)$r['item_count'] > 0;
 
-    <!-- Restaurant Menu Pages (highest priority) -->
-<?php foreach ($restaurants as $r): ?>
-    <url>
-        <loc><?= $base ?>/<?= htmlspecialchars($r['slug'], ENT_XML1, 'UTF-8') ?></loc>
-        <lastmod><?= !empty($r['updated_at']) ? date('Y-m-d', strtotime($r['updated_at'])) : date('Y-m-d') ?></lastmod>
-        <changefreq>weekly</changefreq>
-        <priority>0.9</priority>
-    </url>
-<?php endforeach; ?>
+    $priority   = $hasItems ? '0.9' : '0.7';
+    $changefreq = $hasItems ? 'weekly' : 'monthly';
 
-</urlset>
+    $lines[] = '  <url>';
+    $lines[] = '    <loc>' . $base . '/' . $slug . '</loc>';
+    $lines[] = '    <lastmod>' . $lastmod . '</lastmod>';
+    $lines[] = '    <changefreq>' . $changefreq . '</changefreq>';
+    $lines[] = '    <priority>' . $priority . '</priority>';
+
+    // ── Image: restaurant logo ────────────────────────────
+    if (!empty($logosById[$r['id']])) {
+        $logoUrl = htmlspecialchars($base . '/' . ltrim($logosById[$r['id']], '/'), ENT_XML1, 'UTF-8');
+        $lines[] = '    <image:image>';
+        $lines[] = '      <image:loc>' . $logoUrl . '</image:loc>';
+        $lines[] = '      <image:title>' . $name . ' Logo</image:title>';
+        $lines[] = '      <image:caption>Logo of ' . $name . '</image:caption>';
+        $lines[] = '    </image:image>';
+    }
+
+    // ── Images: menu item photos ──────────────────────────
+    if (!empty($imagesByRestaurant[$r['id']])) {
+        foreach ($imagesByRestaurant[$r['id']] as $img) {
+            $imgUrl  = htmlspecialchars($base . '/' . ltrim($img['image_url'], '/'), ENT_XML1, 'UTF-8');
+            $imgName = htmlspecialchars($img['item_name'], ENT_XML1, 'UTF-8');
+            $lines[] = '    <image:image>';
+            $lines[] = '      <image:loc>' . $imgUrl . '</image:loc>';
+            $lines[] = '      <image:title>' . $imgName . '</image:title>';
+            $lines[] = '      <image:caption>' . $imgName . ' – ' . $name . '</image:caption>';
+            $lines[] = '    </image:image>';
+        }
+    }
+
+    $lines[] = '  </url>';
+    $lines[] = '';
+}
+
+$lines[] = '</urlset>';
+
+echo implode("\n", $lines);

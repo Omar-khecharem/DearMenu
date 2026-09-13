@@ -1,4 +1,9 @@
+# Block PHP execution in uploads
+<FilesMatch "\.php$">
+    Require all denied
+</FilesMatch>
+
 # Allow image files
-<FilesMatch "\.(jpg|jpeg|png|webp|gif)$">
+<FilesMatch "\.(jpg|jpeg|png|webp|gif|svg)$">
     Require all granted
 </FilesMatch>

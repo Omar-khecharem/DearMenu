@@ -45,85 +45,100 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $step1 = $_SESSION['step1'];
 
         require_once __DIR__ . '/config/database.php';
-        $db = Database::getInstance();
 
-        // ── Create user ──
-        $email = $step1['email'] ?? ('user_' . bin2hex(random_bytes(4)) . '@dearmenu.local');
-        $password = $step1['password'] ?? bin2hex(random_bytes(16));
-        $hash  = password_hash($password, PASSWORD_BCRYPT);
+        try {
+            $db = Database::getInstance();
 
-        $userId = $db->insert(
-            'INSERT INTO users (email, password_hash, created_at) VALUES (:e, :p, NOW())',
-            ['e' => $email, 'p' => $hash]
-        );
+            // ── Check if email already exists ──
+            $email = $step1['email'] ?? ('user_' . bin2hex(random_bytes(4)) . '@dearmenu.local');
+            $existing = $db->fetchOne('SELECT id FROM users WHERE email = :e', ['e' => $email]);
+            if ($existing) {
+                $errors[] = 'This email is already registered. Please log in with your existing account or use a different email address.';
+            } else {
 
-        // ── Generate slug: shop-name + city (place name) ──
-        $slug = mb_strtolower(trim($step1['restaurant_name'] ?? 'my-restaurant'), 'UTF-8');
-        $slug = preg_replace('/[^a-z0-9]+/', '-', $slug);
-        $slug = trim($slug, '-');
+                // ── Create user ──
+                $password = $step1['password'] ?? bin2hex(random_bytes(16));
+                $hash  = password_hash($password, PASSWORD_BCRYPT);
 
-        // Extract city from address (last comma-separated part)
-        $addrParts = array_map('trim', explode(',', $step1['address'] ?? ''));
-        $placeSlug = '';
-        $addrFiltered = array_filter($addrParts, fn($p) => $p !== '');
-        if (count($addrFiltered) >= 2) {
-            $placeSlug = mb_strtolower(end($addrFiltered), 'UTF-8');
-            $placeSlug = preg_replace('/[^a-z0-9]+/', '-', $placeSlug);
-            $placeSlug = trim($placeSlug, '-');
+                $db->query(
+                    'INSERT INTO users (email, password_hash, created_at) VALUES (:e, :p, NOW())',
+                    ['e' => $email, 'p' => $hash]
+                );
+                $userId = $db->lastInsertId();
+
+                // ── Generate slug: shop-name + city (place name) ──
+                $slug = mb_strtolower(trim($step1['restaurant_name'] ?? 'my-restaurant'), 'UTF-8');
+                $slug = preg_replace('/[^a-z0-9]+/', '-', $slug);
+                $slug = trim($slug, '-');
+
+                // Extract city from address (last comma-separated part)
+                $addrParts = array_map('trim', explode(',', $step1['address'] ?? ''));
+                $placeSlug = '';
+                $addrFiltered = array_filter($addrParts, fn($p) => $p !== '');
+                if (count($addrFiltered) >= 2) {
+                    $placeSlug = mb_strtolower(end($addrFiltered), 'UTF-8');
+                    $placeSlug = preg_replace('/[^a-z0-9]+/', '-', $placeSlug);
+                    $placeSlug = trim($placeSlug, '-');
+                }
+                if ($placeSlug !== '' && $placeSlug !== $slug) {
+                    $slug = $slug . '-' . $placeSlug;
+                }
+                if ($slug === '') $slug = 'restaurant-' . bin2hex(random_bytes(4));
+
+                // Ensure unique slug
+                $orig = $slug;
+                $c = 1;
+                while ($db->fetchOne('SELECT id FROM restaurants WHERE slug = :s', ['s' => $slug])) {
+                    $slug = $orig . '-' . $c++;
+                }
+
+                // ── Currency mapping ──
+                $currencies = [
+                    'INR' => ['INR', '₹'], 'USD' => ['USD', '$'], 'GBP' => ['GBP', '£'],
+                    'EUR' => ['EUR', '€'], 'AED' => ['AED', 'د.إ'], 'CAD' => ['CAD', 'C$'],
+                    'AUD' => ['AUD', 'A$'], 'SGD' => ['SGD', 'S$'], 'JPY' => ['JPY', '¥'],
+                ];
+                $cur = $currencies[$step1['currency'] ?? 'INR'] ?? ['INR', '₹'];
+
+                // ── Create restaurant ──
+                $db->query(
+                    'INSERT INTO restaurants
+                     (user_id, name, slug, address, country, currency_code, currency_symbol,
+                      language, order_channel, phone_number, place_type, menu_preference,
+                      theme_color, promo_active, created_at)
+                     VALUES
+                     (:uid, :name, :slug, :addr, :country, :cc, :cs,
+                      :lang, :oc, :phone, :pt, :mp, :tc, 1, NOW())',
+                    [
+                        'uid'    => $userId,
+                        'name'   => $step1['restaurant_name'] ?? 'My Restaurant',
+                        'slug'   => $slug,
+                        'addr'   => $step1['address'] ?? '',
+                        'country'=> $step1['country'] ?? 'India',
+                        'cc'     => $cur[0],
+                        'cs'     => $cur[1],
+                        'lang'   => $step1['language'] ?? 'en',
+                        'oc'     => $step1['order_channel'] ?? 'whatsapp',
+                        'phone'  => $step1['phone_number'] ?? '',
+                        'pt'     => $values['place_type'],
+                        'mp'     => $values['menu_preference'],
+                        'tc'     => $values['theme_color'],
+                    ]
+                );
+
+                // ── Set session and go to dashboard ──
+                $_SESSION['user_id']    = (int)$userId;
+                $_SESSION['user_email'] = $email;
+                unset($_SESSION['step1'], $_SESSION['step2']);
+
+                header('Location: /live-preview');
+                exit;
+            }
+
+        } catch (\Throwable $e) {
+            error_log('Registration error: ' . $e->getMessage());
+            $errors[] = 'Something went wrong. Please try again.';
         }
-        if ($placeSlug !== '' && $placeSlug !== $slug) {
-            $slug = $slug . '-' . $placeSlug;
-        }
-        if ($slug === '') $slug = 'restaurant-' . bin2hex(random_bytes(4));
-
-        // Ensure unique slug
-        $orig = $slug;
-        $c = 1;
-        while ($db->fetchOne('SELECT id FROM restaurants WHERE slug = :s', ['s' => $slug])) {
-            $slug = $orig . '-' . $c++;
-        }
-
-        // ── Currency mapping ──
-        $currencies = [
-            'INR' => ['INR', '₹'], 'USD' => ['USD', '$'], 'GBP' => ['GBP', '£'],
-            'EUR' => ['EUR', '€'], 'AED' => ['AED', 'د.إ'], 'CAD' => ['CAD', 'C$'],
-            'AUD' => ['AUD', 'A$'], 'SGD' => ['SGD', 'S$'], 'JPY' => ['JPY', '¥'],
-        ];
-        $cur = $currencies[$step1['currency'] ?? 'INR'] ?? ['INR', '₹'];
-
-        // ── Create restaurant ──
-        $db->insert(
-            'INSERT INTO restaurants
-             (user_id, name, slug, address, country, currency_code, currency_symbol,
-              language, order_channel, phone_number, place_type, menu_preference,
-              theme_color, promo_active, created_at)
-             VALUES
-             (:uid, :name, :slug, :addr, :country, :cc, :cs,
-              :lang, :oc, :phone, :pt, :mp, :tc, 1, NOW())',
-            [
-                'uid'    => $userId,
-                'name'   => $step1['restaurant_name'] ?? 'My Restaurant',
-                'slug'   => $slug,
-                'addr'   => $step1['address'] ?? '',
-                'country'=> $step1['country'] ?? 'India',
-                'cc'     => $cur[0],
-                'cs'     => $cur[1],
-                'lang'   => $step1['language'] ?? 'en',
-                'oc'     => $step1['order_channel'] ?? 'whatsapp',
-                'phone'  => $step1['phone_number'] ?? '',
-                'pt'     => $values['place_type'],
-                'mp'     => $values['menu_preference'],
-                'tc'     => $values['theme_color'],
-            ]
-        );
-
-        // ── Set session and go to dashboard ──
-        $_SESSION['user_id']    = (int)$userId;
-        $_SESSION['user_email'] = $email;
-        unset($_SESSION['step1'], $_SESSION['step2']);
-
-        header('Location: /live-preview');
-        exit;
     }
 }
 
@@ -136,6 +151,7 @@ $step1 = $_SESSION['step1'] ?? [];
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Set up your menu style</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         .input-focus { transition: border-color 0.15s, box-shadow 0.15s; }

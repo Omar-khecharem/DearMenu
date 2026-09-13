@@ -94,6 +94,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
 
     <!-- Primary SEO Meta Tags -->
     <title><?= $metaTitle ?></title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <meta name="description" content="<?= $metaDescription ?>">
     <meta name="keywords" content="<?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?>, menu, <?= $restaurantType ?>, food, order online, digital menu, QR code menu, DearMenu, <?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?>">
     <meta name="author" content="DearMenu">

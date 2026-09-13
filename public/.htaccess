@@ -13,6 +13,14 @@ RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 # RewriteCond %{HTTP_HOST} !^www\. [NC]
 # RewriteRule ^(.*)$ https://www.%{HTTP_HOST}/$1 [L,R=301]
 
+# ── Force sitemap.xml + sitemap.xsl through PHP/static ───────
+<FilesMatch "sitemap\.xml$">
+    SetHandler application/x-httpd-php
+</FilesMatch>
+<FilesMatch "sitemap\.xsl$">
+    SetHandler none
+</FilesMatch>
+
 # ── Serve existing files/dirs directly ──────────────────────
 RewriteCond %{REQUEST_FILENAME} -f [OR]
 RewriteCond %{REQUEST_FILENAME} -d
@@ -25,8 +33,12 @@ RewriteCond %{REQUEST_FILENAME}.php -f
 RewriteRule ^(.+)$ $1.php [L]
 
 # ── Admin/auth routes -> index.php ──────────────────────────
-RewriteCond %{REQUEST_URI} ^/(login|logout|register|register/step2|dashboard|live-preview|settings|qr-codes|menu-builder|menu_builder|pos|orders)(/|$)
+RewriteCond %{REQUEST_URI} ^/(login|logout|register|register/step2|dashboard|live-preview|settings|qr-codes|menu-builder|menu_builder|pos|orders|admin)(/|$)
 RewriteRule ^ /index.php [L,QSA]
+
+# ── Google OAuth callback -> auth/google/callback.php ────
+RewriteCond %{REQUEST_URI} ^/api/auth/google/callback(/|$)
+RewriteRule ^ /auth/google/callback.php [L,QSA]
 
 # ── Public menu slugs -> public_menu.php?slug=$1 ───────────
 RewriteCond %{REQUEST_FILENAME} !-f
@@ -100,6 +112,9 @@ RewriteRule ^$ /index.php [L]
     # XML - 1 hour
     ExpiresByType application/xml "access plus 1 hour"
     ExpiresByType application/json "access plus 1 hour"
+    
+    # XSL stylesheets - 1 week
+    ExpiresByType application/xslt+xml "access plus 1 week"
 </IfModule>
 
 # ═══════════════════════════════════════════════════════════════

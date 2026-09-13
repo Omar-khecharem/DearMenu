@@ -61,6 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – POS</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = { theme: { extend: { fontFamily: { sans: ['"Inter"','system-ui','sans-serif'] } } } }
@@ -292,7 +293,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
             pill.classList.remove('bg-gray-100','text-gray-600');
             const cat = pill.dataset.posCat;
             posItems.querySelectorAll('[data-pid]').forEach(item => {
-                item.parentElement.style.display = (cat === 'all' || item.dataset.pcat === cat) ? '' : 'none';
+                item.style.display = (cat === 'all' || item.dataset.pcat === cat) ? '' : 'none';
             });
         });
     });

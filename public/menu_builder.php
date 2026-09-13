@@ -245,6 +245,7 @@ $navItems = [
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Menu Builder</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
     <style>
@@ -279,6 +280,44 @@ $navItems = [
         .item-drag-ghost { opacity: 0.3; background: #f9fafb !important; border: 1.5px dashed #d1d5db !important; }
         .drag-badge { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(17,24,39,0.85); color:#fff; font-size:10px; font-weight:700; padding:4px 10px; border-radius:8px; pointer-events:none; opacity:0; transition:opacity .2s; white-space:nowrap; }
         .sortable-drag .drag-badge { opacity:1; }
+
+        /* ═══ PHONE FRAME ═══ */
+        .phone-frame {
+            --pw: min(280px, calc(100vw - 40px), calc(100dvh - 140px) * 0.5);
+            --ph: min(560px, calc(100dvh - 100px));
+            width: var(--pw); height: var(--ph); flex-shrink: 0;
+        }
+        @supports not (height: 100dvh) {
+            .phone-frame { --pw: min(280px, calc(100vw - 40px), calc(100vh - 140px) * 0.5); --ph: min(560px, calc(100vh - 100px)); }
+        }
+
+        /* ═══ PHONE MENU (matching live-preview) ═══ */
+        .ph-hero-grad { background: linear-gradient(165deg, <?= $themeHex ?> 0%, <?= $themeHex ?>bb 50%, <?= $themeHex ?>77 100%); }
+        .ph-cat-pill { transition: all .2s; }
+        .ph-cat-pill.active { background:<?= $themeHex ?>; color:#fff; box-shadow:0 2px 10px <?= $themeHex ?>40; }
+
+        .ph-card { display:flex; flex-direction:row; background:#fff; border-radius:14px; overflow:hidden; border:1px solid rgba(0,0,0,.04); box-shadow:0 1px 3px rgba(0,0,0,.025),0 4px 14px rgba(0,0,0,.02); transition:transform .18s ease; -webkit-tap-highlight-color:transparent; }
+        .ph-card:active { transform:scale(.985); }
+        .ph-card-img { width:80px; flex-shrink:0; overflow:hidden; position:relative; }
+        .ph-card-img img { width:100%; height:100%; object-fit:cover; display:block; }
+        .ph-card-img::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,transparent 60%,rgba(0,0,0,.03) 100%); pointer-events:none; }
+        .ph-card-img .no-photo { width:100%; height:100%; display:flex; align-items:center; justify-content:center; background:linear-gradient(145deg,#f5f5f5,#e8e8e8); }
+        .ph-card-body { flex:1; min-width:0; padding:8px 9px 7px 10px; display:flex; flex-direction:column; }
+        .ph-card-title { font-family:'DM Serif Display',Georgia,serif; font-size:11px; font-weight:400; color:#1a1a1a; line-height:1.2; }
+        .ph-card-line { width:20px; height:1.5px; border-radius:2px; background:linear-gradient(90deg,<?= $themeHex ?>80,transparent); margin:3px 0 0; }
+        .ph-card-sub { font-size:8px; color:#999; line-height:1.3; margin-top:3px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+        .ph-card-foot { margin-top:auto; padding-top:5px; display:flex; align-items:flex-end; justify-content:space-between; gap:4px; }
+        .ph-price { display:inline-flex; align-items:baseline; gap:1px; }
+        .ph-price .sym { font-family:'Inter',system-ui,sans-serif; font-size:8px; font-weight:700; color:<?= $themeHex ?>; opacity:.6; }
+        .ph-price .val { font-family:'Inter',system-ui,sans-serif; font-size:12px; font-weight:900; letter-spacing:-0.3px; color:<?= $themeHex ?>; }
+        .ph-btn-add { display:inline-flex; align-items:center; gap:2px; padding:4px 8px 4px 6px; border-radius:7px; font-family:'Inter',system-ui,sans-serif; font-size:7px; font-weight:700; color:#fff; border:none; cursor:pointer; box-shadow:0 2px 8px <?= $themeHex ?>30; transition:transform .15s ease; }
+        .ph-btn-add:active { transform:scale(.92); }
+        .ph-btn-add svg { width:8px; height:8px; flex-shrink:0; }
+        .ph-cat-hd { display:flex; align-items:center; gap:6px; padding:14px 10px 4px; }
+        .ph-cat-bar { width:3px; height:13px; border-radius:3px; flex-shrink:0; }
+        .ph-cat-hd h3 { font-family:'DM Serif Display',Georgia,serif; font-size:12px; font-weight:400; }
+        .ph-cat-n { font-size:7px; font-weight:700; padding:2px 6px; border-radius:14px; }
+        .ph-cat-line { height:1px; margin:2px 10px 0; background:linear-gradient(90deg,transparent,rgba(0,0,0,.05),transparent); }
     </style>
 </head>
 <body class="bg-gray-50" style="--t:<?= $themeHex ?>">
@@ -457,81 +496,92 @@ $navItems = [
             </div>
         </div>
 
-        <!-- RIGHT: Live Preview Desktop (hidden on mobile, toggle via drawer) -->
+        <!-- RIGHT: Live Preview Desktop (matching live-preview design) -->
         <div class="hidden lg:flex w-[320px] xl:w-[360px] bg-gray-100 border-l border-gray-200 items-center justify-center flex-shrink-0 h-screen overflow-hidden">
-            <div class="relative flex-shrink-0" style="width:280px; height:min(560px, calc(100vh - 60px));">
-                <div class="absolute inset-0 bg-black rounded-[36px] p-[8px] shadow-2xl border-[2.5px] border-gray-800">
+            <div class="phone-frame relative" style="filter:drop-shadow(0 8px 30px rgba(0,0,0,0.15))">
+                <div class="absolute inset-0 bg-black rounded-[38px] p-[8px] shadow-2xl border-[2.5px] border-gray-800">
                     <div class="absolute top-2 left-1/2 -translate-x-1/2 w-[80px] h-[20px] bg-black rounded-full z-10"></div>
-                    <div class="phone-screen bg-[#FAF7F5] h-full rounded-[28px] overflow-y-auto relative" id="preview-phone">
-                        <!-- Hero -->
-                        <div class="relative px-4 pt-9 pb-5" style="background:linear-gradient(180deg, <?= $themeHex ?> 0%, <?= $themeHex ?>dd 70%, <?= $themeHex ?>99 100%)">
-                            <div class="absolute bottom-0 left-0 right-0 h-5" style="background:#FAF7F5;clip-path:ellipse(55% 100% at 50% 100%)"></div>
-                            <div class="inline-flex items-center gap-1 bg-white/15 rounded-full px-2 py-0.5 mb-2 border border-white/10">
+                    <div class="phone-screen bg-[#FAF7F5] h-full rounded-[30px] overflow-y-auto relative" id="preview-phone">
+                        <div class="relative px-3 pt-8 pb-4 ph-hero-grad">
+                            <div class="inline-flex items-center gap-1 bg-white/15 backdrop-blur-sm rounded-full px-2 py-0.5 mb-2 border border-white/10">
                                 <span class="w-1 h-1 rounded-full bg-green-400"></span>
-                                <span class="text-[6px] tracking-widest uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
+                                <span class="text-[6px] tracking-[0.12em] uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
                             </div>
                             <div class="flex items-center gap-2">
-                                <div class="w-11 h-11 rounded-[14px] flex items-center justify-center flex-shrink-0 overflow-hidden">
+                                <div class="w-9 h-9 rounded-[12px] flex items-center justify-center flex-shrink-0 overflow-hidden">
                                     <?php if (!empty($restaurant['logo_url'])): ?>
                                         <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-contain">
                                     <?php else: ?>
-                                        <span class="text-base font-bold text-white"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></span>
+                                        <span class="text-base font-bold text-white" style="font-family:'DM Serif Display',Georgia,serif"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></span>
                                     <?php endif; ?>
                                 </div>
                                 <div class="min-w-0">
-                                    <h2 class="text-[13px] font-bold text-white leading-tight truncate" style="font-family:'DM Serif Display',Georgia,serif"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></h2>
-                                    <p class="text-[7px] text-white/60 truncate flex items-center gap-1 mt-0.5"><svg class="w-2 h-2" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clip-rule="evenodd"/></svg> <?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?></p>
+                                    <h2 class="text-[15px] font-bold text-white leading-[1.1] tracking-tight truncate" style="font-family:'DM Serif Display',Georgia,serif"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></h2>
+                                    <div class="flex items-center gap-1 mt-0.5">
+                                        <svg class="w-2 h-2 text-white/50 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clip-rule="evenodd"/></svg>
+                                        <p class="text-[7px] text-white/50 truncate"><?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?></p>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                        <!-- Promo -->
+                        <svg class="relative -mt-[1px] w-full" viewBox="0 0 300 12" preserveAspectRatio="none" style="height:8px"><path d="M0,12 C60,3 240,12 300,12 L300,12 L0,12 Z" fill="#FAF7F5"/></svg>
                         <?php if ($promo): ?>
-                            <div class="mx-3 mt-2.5 p-2 rounded-lg flex items-center gap-2 border" style="background:<?= $themeHex ?>08; border-color:<?= $themeHex ?>18">
-                                <span class="text-[6px] font-extrabold px-1.5 py-0.5 rounded text-white uppercase" style="background:<?= $themeHex ?>">OFFER</span>
-                                <p class="text-[7px] font-semibold text-gray-600 leading-snug truncate"><?= htmlspecialchars($promo, ENT_QUOTES, 'UTF-8') ?></p>
+                            <div class="mx-2.5 mt-1.5 p-2 rounded-xl flex items-center gap-1.5 border" style="background:<?= $themeHex ?>08; border-color:<?= $themeHex ?>15">
+                                <span class="flex-none text-[5px] font-extrabold px-1.5 py-0.5 rounded text-white uppercase" style="background:<?= $themeHex ?>">OFFER</span>
+                                <p class="text-[6.5px] font-medium text-gray-600 leading-snug truncate"><?= htmlspecialchars($promo, ENT_QUOTES, 'UTF-8') ?></p>
                             </div>
                         <?php endif; ?>
-                        <!-- Category pills -->
-                        <div class="flex gap-1 px-3 mt-2.5 overflow-x-auto hide-scroll pb-1" id="ph-cats">
-                            <span class="flex-none px-2 py-0.5 rounded-full text-[6px] font-bold text-white" style="background:<?= $themeHex ?>">All</span>
+                        <div class="flex gap-1 px-2.5 mt-2 overflow-x-auto hide-scroll pb-0.5" id="ph-cats">
+                            <span class="ph-cat-pill active flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold" style="background:<?= $themeHex ?>;color:#fff">All</span>
                             <?php foreach ($categories as $cat): ?>
                                 <?php if (empty($grouped[$cat['id']])) continue; ?>
-                                <span class="flex-none px-2 py-0.5 rounded-full text-[6px] font-bold border" style="border-color:<?= $themeHex ?>30; color:<?= $themeHex ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></span>
+                                <span class="ph-cat-pill flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold border" style="border-color:<?= $themeHex ?>25;color:<?= $themeHex ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></span>
                             <?php endforeach; ?>
                         </div>
-                        <!-- Items -->
-                        <div id="preview-content" class="pb-6 px-3 mt-2 space-y-3">
+                        <div class="pb-20" id="preview-content">
                             <?php foreach ($categories as $cat): ?>
                                 <?php $ci = $grouped[$cat['id']] ?? []; if (empty($ci)) continue; ?>
                                 <div class="ph-cat-section" data-ph-cat="<?= $cat['id'] ?>">
-                                    <div class="flex items-center gap-2 mb-1">
-                                        <div class="w-0.5 h-3 rounded-full" style="background:<?= $themeHex ?>"></div>
-                                        <h3 class="text-[8px] font-extrabold tracking-wider uppercase" style="color:<?= $themeHex ?>" id="ph-preview-cat-<?= $cat['id'] ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></h3>
-                                        <span class="text-[5px] font-bold px-1.5 py-0.5 rounded-full" style="background:<?= $themeHex ?>12; color:<?= $themeHex ?>"><?= count($ci) ?></span>
+                                    <div class="ph-cat-hd">
+                                        <div class="ph-cat-bar" style="background:<?= $themeHex ?>"></div>
+                                        <h3 style="color:<?= $themeHex ?>" id="ph-preview-cat-<?= $cat['id'] ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></h3>
+                                        <span class="ph-cat-n" style="background:<?= $themeHex ?>10;color:<?= $themeHex ?>"><?= count($ci) ?></span>
                                     </div>
+                                    <div class="ph-cat-line"></div>
+                                    <div class="px-2.5 mt-1.5 space-y-1.5">
                                     <?php foreach ($ci as $it): ?>
-                                        <div class="ph-card flex gap-2.5 p-2 rounded-xl bg-white border border-gray-100 mb-1.5 <?= !$it['is_available'] ? 'hidden' : '' ?>" id="ph-item-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>">
-                                            <div class="w-[60px] h-[60px] rounded-xl overflow-hidden flex-shrink-0 bg-gray-50">
+                                        <div class="ph-card <?= !$it['is_available'] ? 'hidden' : '' ?>" id="ph-item-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>" data-id="<?= $it['id'] ?>" data-name="<?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?>" data-price="<?= (float)$it['price'] ?>">
+                                            <div class="ph-card-img">
                                                 <?php if (!empty($it['image_url'])): ?>
-                                                    <img src="<?= htmlspecialchars($it['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover" loading="lazy">
+                                                    <img src="<?= htmlspecialchars($it['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" loading="lazy">
                                                 <?php else: ?>
-                                                    <div class="w-full h-full flex items-center justify-center">
-                                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>
-                                                    </div>
+                                                    <div class="no-photo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>
                                                 <?php endif; ?>
                                             </div>
-                                            <div class="flex-1 min-w-0 flex flex-col justify-between">
+                                            <div class="ph-card-body">
                                                 <div>
-                                                    <p class="text-[9px] font-bold text-gray-900 leading-snug truncate" style="font-family:'DM Serif Display',Georgia,serif" id="ph-item-name-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
-                                                    <div class="w-6 h-[1.5px] rounded-full mt-0.5" style="background:linear-gradient(90deg, <?= $themeHex ?>, <?= $themeHex ?>40)"></div>
+                                                    <p class="ph-card-title" id="ph-item-name-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                    <div class="ph-card-line"></div>
                                                     <?php if (!empty($it['portion_info'])): ?>
-                                                        <p class="text-[6px] text-gray-400 mt-0.5 truncate" id="ph-item-portion-<?= $it['id'] ?>"><?= htmlspecialchars($it['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                        <p class="ph-card-sub" id="ph-item-portion-<?= $it['id'] ?>"><?= htmlspecialchars($it['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
                                                     <?php endif; ?>
                                                 </div>
-                                                <span class="text-[10px] font-extrabold" style="color:<?= $themeHex ?>" id="ph-item-price-<?= $it['id'] ?>"><?= $sym ?><?= number_format((float)$it['price'], 0) ?></span>
+                                                <div class="ph-card-foot">
+                                                    <div class="ph-price">
+                                                        <span class="sym"><?= $sym ?></span>
+                                                        <span class="val" id="ph-item-price-<?= $it['id'] ?>"><?= number_format((float)$it['price'], 0) ?></span>
+                                                    </div>
+                                                    <div class="ph-action-wrap">
+                                                        <button type="button" class="ph-btn-add" style="background:<?= $themeHex ?>" onclick="openAddItem(<?= $cat['id'] ?>)">
+                                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16m8-8H4"/></svg>
+                                                            Add
+                                                        </button>
+                                                    </div>
+                                                </div>
                                             </div>
                                         </div>
                                     <?php endforeach; ?>
+                                    </div>
                                 </div>
                             <?php endforeach; ?>
                             <?php if (empty($categories)): ?>
@@ -553,58 +603,86 @@ $navItems = [
         <div class="absolute inset-0 bg-black rounded-[42px] p-[11px] shadow-2xl border-[3px] border-gray-800">
             <div class="absolute top-0 left-1/2 -translate-x-1/2 w-[110px] h-[26px] bg-black rounded-b-2xl z-10"></div>
             <div class="phone-screen bg-[#FAF7F5] h-full rounded-[32px] overflow-y-auto relative" id="preview-phone-mobile">
-                <!-- Hero -->
-                <div class="relative px-5 pt-14 pb-6" style="background:linear-gradient(180deg, <?= $themeHex ?> 0%, <?= $themeHex ?>dd 70%, <?= $themeHex ?>99 100%)">
-                    <div class="absolute bottom-0 left-0 right-0 h-6" style="background:#FAF7F5;clip-path:ellipse(55% 100% at 50% 100%)"></div>
-                    <p class="text-[10px] tracking-widest opacity-80 text-white uppercase font-semibold"><?= $placeLabel ?></p>
-                    <div class="flex items-center gap-3 mt-1">
-                        <?php if (!empty($restaurant['logo_url'])): ?>
-                            <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-12 h-12 rounded-[14px] object-contain flex-shrink-0">
-                        <?php endif; ?>
+                <div class="relative px-3 pt-8 pb-4 ph-hero-grad" style="background:linear-gradient(165deg, <?= $themeHex ?> 0%, <?= $themeHex ?>bb 50%, <?= $themeHex ?>77 100%)">
+                    <div class="inline-flex items-center gap-1 bg-white/15 backdrop-blur-sm rounded-full px-2 py-0.5 mb-2 border border-white/10">
+                        <span class="w-1 h-1 rounded-full bg-green-400"></span>
+                        <span class="text-[6px] tracking-[0.12em] uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <div class="w-9 h-9 rounded-[12px] flex items-center justify-center flex-shrink-0 overflow-hidden">
+                            <?php if (!empty($restaurant['logo_url'])): ?>
+                                <img src="<?= htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-contain">
+                            <?php else: ?>
+                                <span class="text-base font-bold text-white" style="font-family:'DM Serif Display',Georgia,serif"><?= strtoupper(mb_substr($restaurant['name'],0,1,'UTF-8')) ?></span>
+                            <?php endif; ?>
+                        </div>
                         <div class="min-w-0">
-                            <h2 class="text-[15px] font-bold text-white leading-tight truncate" style="font-family:'DM Serif Display',Georgia,serif"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></h2>
-                            <p class="text-[9px] text-white/70 mt-0.5"><?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?></p>
+                            <h2 class="text-[15px] font-bold text-white leading-[1.1] tracking-tight truncate" style="font-family:'DM Serif Display',Georgia,serif"><?= htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') ?></h2>
+                            <div class="flex items-center gap-1 mt-0.5">
+                                <svg class="w-2 h-2 text-white/50 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clip-rule="evenodd"/></svg>
+                                <p class="text-[7px] text-white/50 truncate"><?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?></p>
+                            </div>
                         </div>
                     </div>
                 </div>
+                <svg class="relative -mt-[1px] w-full" viewBox="0 0 300 12" preserveAspectRatio="none" style="height:8px"><path d="M0,12 C60,3 240,12 300,12 L300,12 L0,12 Z" fill="#FAF7F5"/></svg>
                 <?php if ($promo): ?>
-                    <div class="mx-3 mt-3 p-2.5 rounded-xl flex items-center gap-2 border" style="background:<?= $themeHex ?>08; border-color:<?= $themeHex ?>18">
-                        <span class="text-[8px] font-bold px-1.5 py-0.5 rounded text-white uppercase" style="background:<?= $themeHex ?>">OFFER</span>
-                        <p class="text-[10px] font-semibold text-gray-600 truncate"><?= htmlspecialchars($promo, ENT_QUOTES, 'UTF-8') ?></p>
+                    <div class="mx-2.5 mt-1.5 p-2 rounded-xl flex items-center gap-1.5 border" style="background:<?= $themeHex ?>08; border-color:<?= $themeHex ?>15">
+                        <span class="flex-none text-[5px] font-extrabold px-1.5 py-0.5 rounded text-white uppercase" style="background:<?= $themeHex ?>">OFFER</span>
+                        <p class="text-[6.5px] font-medium text-gray-600 leading-snug truncate"><?= htmlspecialchars($promo, ENT_QUOTES, 'UTF-8') ?></p>
                     </div>
                 <?php endif; ?>
-                <div class="px-3 mt-3 space-y-3 pb-8" id="preview-content-mobile">
+                <div class="flex gap-1 px-2.5 mt-2 overflow-x-auto hide-scroll pb-0.5" id="ph-cats-m">
+                    <span class="ph-cat-pill active flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold" style="background:<?= $themeHex ?>;color:#fff">All</span>
+                    <?php foreach ($categories as $cat): ?>
+                        <?php if (empty($grouped[$cat['id']])) continue; ?>
+                        <span class="ph-cat-pill flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold border" style="border-color:<?= $themeHex ?>25;color:<?= $themeHex ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></span>
+                    <?php endforeach; ?>
+                </div>
+                <div class="pb-20" id="preview-content-mobile">
                     <?php foreach ($categories as $cat): ?>
                         <?php $ci = $grouped[$cat['id']] ?? []; if (empty($ci)) continue; ?>
                         <div class="ph-cat-section" data-ph-cat="<?= $cat['id'] ?>">
-                            <div class="flex items-center gap-2 mb-1">
-                                <div class="w-0.5 h-3.5 rounded-full" style="background:<?= $themeHex ?>"></div>
-                                <h3 class="text-[10px] font-extrabold tracking-wider uppercase" style="color:<?= $themeHex ?>" id="ph-preview-cat-m-<?= $cat['id'] ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></h3>
-                                <span class="text-[6px] font-bold px-1.5 py-0.5 rounded-full" style="background:<?= $themeHex ?>12; color:<?= $themeHex ?>"><?= count($ci) ?></span>
+                            <div class="ph-cat-hd">
+                                <div class="ph-cat-bar" style="background:<?= $themeHex ?>"></div>
+                                <h3 style="color:<?= $themeHex ?>" id="ph-preview-cat-m-<?= $cat['id'] ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></h3>
+                                <span class="ph-cat-n" style="background:<?= $themeHex ?>10;color:<?= $themeHex ?>"><?= count($ci) ?></span>
                             </div>
+                            <div class="ph-cat-line"></div>
+                            <div class="px-2.5 mt-1.5 space-y-1.5">
                             <?php foreach ($ci as $it): ?>
-                                <div class="ph-card flex gap-3 p-2.5 rounded-xl bg-white border border-gray-100 mb-2 <?= !$it['is_available'] ? 'hidden' : '' ?>" id="ph-item-m-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>">
-                                    <div class="w-[72px] h-[72px] rounded-xl overflow-hidden flex-shrink-0 bg-gray-50">
+                                <div class="ph-card <?= !$it['is_available'] ? 'hidden' : '' ?>" id="ph-item-m-<?= $it['id'] ?>" data-ph-id="<?= $it['id'] ?>" data-id="<?= $it['id'] ?>" data-name="<?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?>" data-price="<?= (float)$it['price'] ?>">
+                                    <div class="ph-card-img" style="width:90px;height:72px">
                                         <?php if (!empty($it['image_url'])): ?>
-                                            <img src="<?= htmlspecialchars($it['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-full h-full object-cover" loading="lazy">
+                                            <img src="<?= htmlspecialchars($it['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" loading="lazy">
                                         <?php else: ?>
-                                            <div class="w-full h-full flex items-center justify-center">
-                                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>
-                                            </div>
+                                            <div class="no-photo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>
                                         <?php endif; ?>
                                     </div>
-                                    <div class="flex-1 min-w-0 flex flex-col justify-between">
+                                    <div class="ph-card-body" style="padding:10px 11px 9px 12px">
                                         <div>
-                                            <p class="text-[11px] font-bold text-gray-900 leading-snug truncate" style="font-family:'DM Serif Display',Georgia,serif" id="ph-item-name-m-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
-                                            <div class="w-8 h-[1.5px] rounded-full mt-0.5" style="background:linear-gradient(90deg, <?= $themeHex ?>, <?= $themeHex ?>40)"></div>
+                                            <p class="ph-card-title" style="font-size:13px" id="ph-item-name-m-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                            <div class="ph-card-line" style="width:24px"></div>
                                             <?php if (!empty($it['portion_info'])): ?>
-                                                <p class="text-[8px] text-gray-400 mt-0.5 truncate" id="ph-item-portion-m-<?= $it['id'] ?>"><?= htmlspecialchars($it['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                <p class="ph-card-sub" style="font-size:9px" id="ph-item-portion-m-<?= $it['id'] ?>"><?= htmlspecialchars($it['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
                                             <?php endif; ?>
                                         </div>
-                                        <span class="text-[12px] font-extrabold" style="color:<?= $themeHex ?>" id="ph-item-price-m-<?= $it['id'] ?>"><?= $sym ?><?= number_format((float)$it['price'], 0) ?></span>
+                                        <div class="ph-card-foot">
+                                            <div class="ph-price" style="font-size:13px">
+                                                <span class="sym"><?= $sym ?></span>
+                                                <span class="val" id="ph-item-price-m-<?= $it['id'] ?>"><?= number_format((float)$it['price'], 0) ?></span>
+                                            </div>
+                                            <div class="ph-action-wrap">
+                                                <button type="button" class="ph-btn-add" style="background:<?= $themeHex ?>;padding:5px 10px 5px 8px;font-size:8px" onclick="openAddItem(<?= $cat['id'] ?>)">
+                                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16m8-8H4"/></svg>
+                                                    Add
+                                                </button>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             <?php endforeach; ?>
+                            </div>
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -835,19 +913,36 @@ async function postAJAX(fd) {
 // ══════════════════════════════════════
 
 function phItemCard(it, size) {
-    const s = size === 'm' ? {img:'w-[72px] h-[72px]',name:'text-[11px]',price:'text-[12px]',line:'w-8',sub:'text-[8px]',ph:'ph-item-m-'} : {img:'w-[60px] h-[60px]',name:'text-[9px]',price:'text-[10px]',line:'w-6',sub:'text-[6px]',ph:'ph-item-'};
-    const hasImg = it.image_url ? `<img src="${it.image_url}" alt="" class="w-full h-full object-cover" loading="lazy">` :
-        `<div class="w-full h-full flex items-center justify-center"><svg width="${size==='m'?24:20}" height="${size==='m'?24:20}" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>`;
-    const portion = it.portion_info ? `<p class="${s.sub} text-gray-400 mt-0.5 truncate" id="${s.ph}portion-${it.id}">${esc(it.portion_info)}</p>` : '';
-    return `<div class="ph-card flex gap-${size==='m'?'3':'2.5'} p-${size==='m'?'2.5':'2'} rounded-xl bg-white border border-gray-100 mb-${size==='m'?'2':'1.5'}" id="${s.ph}${it.id}" data-ph-id="${it.id}">
-        <div class="${s.img} rounded-xl overflow-hidden flex-shrink-0 bg-gray-50">${hasImg}</div>
-        <div class="flex-1 min-w-0 flex flex-col justify-between">
+    const m = size === 'm';
+    const pfx = m ? 'ph-item-m-' : 'ph-item-';
+    const imgW = m ? 'width:90px;height:72px' : '';
+    const bodyPad = m ? 'padding:10px 11px 9px 12px' : '';
+    const titleSize = m ? 'font-size:13px' : '';
+    const lineWidth = m ? 'width:24px' : '';
+    const subSize = m ? 'font-size:9px' : '';
+    const priceSize = m ? 'font-size:13px' : '';
+    const btnStyle = m ? 'padding:5px 10px 5px 8px;font-size:8px' : '';
+    const hasImg = it.image_url
+        ? `<img src="${it.image_url}" alt="" loading="lazy">`
+        : `<div class="no-photo"><svg width="${m?20:16}" height="${m?20:16}" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>`;
+    const portion = it.portion_info ? `<p class="ph-card-sub" style="${subSize}" id="${pfx}portion-${it.id}">${esc(it.portion_info)}</p>` : '';
+    return `<div class="ph-card" id="${pfx}${it.id}" data-ph-id="${it.id}" data-id="${it.id}" data-name="${esc(it.name)}" data-price="${Number(it.price)}">
+        <div class="ph-card-img" style="${imgW}">${hasImg}</div>
+        <div class="ph-card-body" style="${bodyPad}">
             <div>
-                <p class="${s.name} font-bold text-gray-900 leading-snug truncate" style="font-family:'DM Serif Display',Georgia,serif" id="${s.ph}name-${it.id}">${esc(it.name)}</p>
-                <div class="${s.line} h-[1.5px] rounded-full mt-0.5" style="background:linear-gradient(90deg,${THEME},${THEME}40)"></div>
+                <p class="ph-card-title" style="${titleSize}" id="${pfx}name-${it.id}">${esc(it.name)}</p>
+                <div class="ph-card-line" style="${lineWidth}"></div>
                 ${portion}
             </div>
-            <span class="${s.price} font-extrabold" style="color:${THEME}" id="${s.ph}price-${it.id}">${SYM}${Number(it.price).toFixed(0)}</span>
+            <div class="ph-card-foot">
+                <div class="ph-price" style="${priceSize}"><span class="sym">${SYM}</span><span class="val" id="${pfx}price-${it.id}">${Number(it.price).toFixed(0)}</span></div>
+                <div class="ph-action-wrap">
+                    <button type="button" class="ph-btn-add" style="background:${THEME};${btnStyle}" onclick="openAddItem(${it.category_id})">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16m8-8H4"/></svg>
+                        Add
+                    </button>
+                </div>
+            </div>
         </div>
     </div>`;
 }
@@ -863,14 +958,27 @@ function insertPreviewItem(it) {
             section = document.createElement('div');
             section.className = 'ph-cat-section';
             section.dataset.phCat = it.category_id;
-            const hdr = `<div class="flex items-center gap-2 mb-1">
-                <div class="w-0.5 ${idx===0?'h-3':'h-3.5'} rounded-full" style="background:${THEME}"></div>
-                <h3 class="text-[${idx===0?'8':'10'}px] font-extrabold tracking-wider uppercase" style="color:${THEME}" id="ph-preview-cat${pfx?'-'+pfx:''}${it.category_id}">${esc(it.name)}</h3>
-            </div>`;
+            const cardDiv = document.createElement('div');
+            cardDiv.className = 'px-2.5 mt-1.5 space-y-1.5';
+            const hdr = `<div class="ph-cat-hd"><div class="ph-cat-bar" style="background:${THEME}"></div><h3 style="color:${THEME}" id="ph-preview-cat${pfx?'-'+pfx:''}${it.category_id}">${esc(it.name)}</h3><span class="ph-cat-n" style="background:${THEME}10;color:${THEME}">0</span></div><div class="ph-cat-line"></div>`;
             section.innerHTML = hdr;
+            section.appendChild(cardDiv);
             container.appendChild(section);
         }
-        section.insertAdjacentHTML('beforeend', phItemCard(it, idx===0?'d':'m'));
+        const cardDiv = section.querySelector('.px-2\\.5') || section.querySelector('div[class*="px-2"]');
+        if (!cardDiv) {
+            const nd = document.createElement('div');
+            nd.className = 'px-2.5 mt-1.5 space-y-1.5';
+            section.appendChild(nd);
+        }
+        const target = section.querySelector('.px-2\\.5') || section.querySelector('div[class*="px-2"]') || section;
+        const tmp = document.createElement('div');
+        tmp.innerHTML = phItemCard(it, idx===0?'d':'m');
+        const card = tmp.firstElementChild;
+        target.appendChild(card);
+        // Update count
+        const countEl = section.querySelector('.ph-cat-n');
+        if (countEl) countEl.textContent = target.querySelectorAll('.ph-card').length;
     });
 }
 
@@ -933,13 +1041,37 @@ function newCatHTML(d) {
 }
 
 function addPreviewCat(d) {
+    // Add category pill to phone header
+    const catsBar = document.getElementById('ph-cats');
+    if (catsBar) {
+        const pill = document.createElement('span');
+        pill.className = 'ph-cat-pill flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold border';
+        pill.style.borderColor = THEME + '25';
+        pill.style.color = THEME;
+        pill.textContent = d.name;
+        pill.dataset.phPillCat = d.id;
+        catsBar.appendChild(pill);
+    }
+    const catsBarM = document.getElementById('ph-cats-m');
+    if (catsBarM) {
+        const pill = document.createElement('span');
+        pill.className = 'ph-cat-pill flex-none px-2.5 py-0.5 rounded-full text-[6px] font-bold border';
+        pill.style.borderColor = THEME + '25';
+        pill.style.color = THEME;
+        pill.textContent = d.name;
+        pill.dataset.phPillCat = d.id;
+        catsBarM.appendChild(pill);
+    }
     ['preview-content','preview-content-mobile'].forEach((cid,idx) => {
         const c = document.getElementById(cid);
         if (!c) return;
         const sec = document.createElement('div');
         sec.className = 'ph-cat-section';
         sec.dataset.phCat = d.id;
-        sec.innerHTML = `<div class="flex items-center gap-2 mb-1"><div class="w-0.5 ${idx===0?'h-3':'h-3.5'} rounded-full" style="background:${THEME}"></div><h3 class="text-[${idx===0?'8':'10'}px] font-extrabold tracking-wider uppercase" style="color:${THEME}" id="ph-preview-cat${idx===1?'-m':''}-${d.id}">${esc(d.name)}</h3><span class="text-[${idx===0?'5':'6'}px] font-bold px-1.5 py-0.5 rounded-full" style="background:${THEME}12;color:${THEME}">0</span></div>`;
+        const cardDiv = document.createElement('div');
+        cardDiv.className = 'px-2.5 mt-1.5 space-y-1.5';
+        sec.innerHTML = `<div class="ph-cat-hd"><div class="ph-cat-bar" style="background:${THEME}"></div><h3 style="color:${THEME}" id="ph-preview-cat${idx===1?'-m':''}-${d.id}">${esc(d.name)}</h3><span class="ph-cat-n" style="background:${THEME}10;color:${THEME}">0</span></div><div class="ph-cat-line"></div>`;
+        sec.appendChild(cardDiv);
         c.appendChild(sec);
     });
 }

@@ -57,7 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php endif; ?>
 
         <!-- Google button -->
-        <a href="#"
+        <a href="/auth/google/redirect"
            class="mt-6 flex items-center justify-center gap-3 w-full border border-gray-300 rounded-xl py-2.5
                   text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 transition">
             <svg class="w-5 h-5" viewBox="0 0 24 24">
