@@ -14,6 +14,8 @@ header('Expires: 0');
 header('X-LiteSpeed-Cache-Control: no-cache, private');
 header('Vary: Accept-Encoding');
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/locales.php';
+require_once __DIR__ . '/config/menu.php';
 
 $slug  = trim(filter_input(INPUT_GET, 'slug', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? '', '/');
 $table = filter_input(INPUT_GET, 'table', FILTER_VALIDATE_INT);
@@ -26,7 +28,7 @@ $db = Database::getInstance();
 
 $restaurant = $db->fetchOne(
     'SELECT id, name, slug, address, phone_number, order_channel,
-            currency_symbol, theme_color, promo_active, promo_text, place_type, logo_url
+            country, region, currency_code, currency_symbol, language, theme_color, promo_active, promo_text, auto_load, place_type, logo_url
      FROM restaurants WHERE slug = :slug LIMIT 1',
     ['slug' => $slug]
 );
@@ -37,20 +39,96 @@ if (!$restaurant) {
     exit;
 }
 
-$categories = $db->fetchAll(
-    'SELECT id, name FROM categories WHERE restaurant_id = :rid ORDER BY sort_order ASC, id ASC',
-    ['rid' => $restaurant['id']]
-);
+$menuData = dm_public_menu_data($db, (int)$restaurant['id']);
+$categories = $menuData['categories'];
+$items = $menuData['items'];
+$autoLoad = ((int)($restaurant['auto_load'] ?? 1) === 1);
+$menuSignature = $menuData['signature'];
 
-$items = $db->fetchAll(
-    'SELECT id, category_id, name, portion_info, price, is_veg, is_available, image_url
-     FROM menu_items WHERE restaurant_id = :rid AND is_available = 1 ORDER BY category_id ASC, sort_order ASC, id ASC',
-    ['rid' => $restaurant['id']]
-);
+// ── Create order from public menu (WhatsApp / Telegram flow) ──
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'create_order') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, private');
+
+    $rawItems = json_decode((string)($_POST['items'] ?? '[]'), true);
+    if (!is_array($rawItems) || empty($rawItems)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'No items']);
+        exit;
+    }
+
+    $menuById = [];
+    foreach ($items as $mi) {
+        $menuById[(int)$mi['id']] = $mi;
+    }
+
+    $quantities = [];
+    foreach ($rawItems as $line) {
+        if (!is_array($line)) continue;
+        $itemId = (int)($line['id'] ?? 0);
+        $qty = (int)($line['qty'] ?? 0);
+        if ($itemId <= 0 || $qty <= 0 || !isset($menuById[$itemId])) continue;
+        $quantities[$itemId] = min(99, ($quantities[$itemId] ?? 0) + $qty);
+    }
+    if (empty($quantities)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Invalid items']);
+        exit;
+    }
+
+    $orderItems = [];
+    $total = 0.0;
+    foreach ($quantities as $itemId => $qty) {
+        $mi = $menuById[$itemId];
+        $price = (float)$mi['price'];
+        $orderItems[] = ['name' => (string)$mi['name'], 'price' => $price, 'qty' => $qty];
+        $total += $price * $qty;
+    }
+
+    $postedTable = filter_input(INPUT_POST, 'table', FILTER_VALIDATE_INT);
+    $tableNumber = ($postedTable !== null && $postedTable !== false && $postedTable > 0)
+        ? (int)$postedTable
+        : (($table !== null && $table !== false && $table > 0) ? (int)$table : null);
+    $orderType = $tableNumber ? 'dine_in' : 'takeaway';
+    $paymentMethod = 'cash';
+    $channel = (string)($restaurant['order_channel'] ?? 'whatsapp');
+    $source = $channel === 'telegram' ? 'telegram' : 'whatsapp';
+
+    try {
+        $db->query(
+            'INSERT INTO orders (restaurant_id, table_number, order_type, payment_method, source, items, total, status)
+             VALUES (:rid, :tn, :ot, :pm, :src, :items, :total, :status)',
+            [
+                'rid'    => (int)$restaurant['id'],
+                'tn'     => $tableNumber,
+                'ot'     => $orderType,
+                'pm'     => $paymentMethod,
+                'src'    => $source,
+                'items'  => json_encode($orderItems, JSON_UNESCAPED_UNICODE),
+                'total'  => round($total, 2),
+                'status' => 'pending',
+            ]
+        );
+        $orderId = (int)$db->lastInsertId();
+        echo json_encode([
+            'ok'             => true,
+            'order_id'       => $orderId,
+            'source'         => $source,
+            'order_type'     => $orderType,
+            'table_number'   => $tableNumber,
+            'total'          => round($total, 2),
+            'total_display'  => dm_money($total, $restaurant),
+        ]);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => 'Could not save order']);
+    }
+    exit;
+}
 
 $grouped = [];
-foreach ($items as $item) {
-    $grouped[$item['category_id']][] = $item;
+foreach ($categories as $cat) {
+    $grouped[$cat['id']] = $cat['items'];
 }
 
 $themeMap = [
@@ -58,17 +136,29 @@ $themeMap = [
     'wine'       => '#722F37', 'ocean'      => '#1D5D9B', 'amber'      => '#C68B59',
 ];
 $theme = $themeMap[$restaurant['theme_color']] ?? '#722F37';
-$sym   = $restaurant['currency_symbol'] ?? '₹';
+
+$lang = dm_normalize_language(isset($restaurant['language']) ? (string)$restaurant['language'] : 'en');
+$langMeta = dm_language_meta($lang);
+$dir = $langMeta['dir'];
+$ogLocale = $langMeta['locale'];
+$t = static function (string $key, array $replace = []) use ($lang): string {
+    return dm_t($lang, $key, $replace);
+};
+
+$sym = dm_restaurant_currency_symbol($restaurant);
+$symPrefix = dm_currency_prefix($sym);
+$currencyCode = dm_restaurant_currency_code($restaurant);
+$countryCode = dm_country_iso((string)($restaurant['country'] ?? ''));
 
 // Theme gradient (darken for header)
 $themeDark = $theme;
 $themeLight = $theme . '15';
 
-$placeLabels = [
-    'cafe' => 'CAFE', 'restaurant' => 'RESTAURANT', 'hotel' => 'HOTEL',
-    'bar' => 'BAR', 'ice_cream' => 'ICE CREAM', 'juice_corner' => 'JUICE CORNER',
-];
-$placeLabel = $placeLabels[$restaurant['place_type']] ?? 'RESTAURANT';
+$placeLabelKey = 'place_' . (string)($restaurant['place_type'] ?? 'restaurant');
+$placeLabel = $t($placeLabelKey);
+if ($placeLabel === $placeLabelKey) {
+    $placeLabel = $t('place_restaurant');
+}
 
 $phoneClean = preg_replace('/[^\d]/', '', $restaurant['phone_number']);
 $channel    = $restaurant['order_channel'];
@@ -80,14 +170,14 @@ $whatsappLink = $channel === 'telegram'
 $initial = mb_strtoupper(mb_substr($restaurant['name'], 0, 1), 'UTF-8');
 ?>
 <?php
-$metaTitle = htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') . ' | Digital Menu – DearMenu';
+$metaTitle = htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') . ' | ' . htmlspecialchars($t('digital_menu'), ENT_QUOTES, 'UTF-8') . ' – DearMenu';
 $metaDescription = htmlspecialchars($restaurant['name'], ENT_QUOTES, 'UTF-8') . ' – Explore the full menu at ' . htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') . '. Browse dishes, prices & order directly via ' . ucfirst($channel) . '. Contactless QR menu by DearMenu.';
 $ogImage = !empty($restaurant['logo_url']) ? htmlspecialchars($restaurant['logo_url'], ENT_QUOTES, 'UTF-8') : 'https://dearmenu.com/og-default.png';
 $canonicalUrl = 'https://dearmenu.com/' . htmlspecialchars($restaurant['slug'], ENT_QUOTES, 'UTF-8');
 $restaurantType = $restaurant['place_type'] ?? 'restaurant';
 ?>
 <!DOCTYPE html>
-<html lang="en" prefix="og: https://ogp.me/ns#">
+<html lang="<?= htmlspecialchars($lang, ENT_QUOTES, 'UTF-8') ?>" dir="<?= htmlspecialchars($dir, ENT_QUOTES, 'UTF-8') ?>" prefix="og: https://ogp.me/ns#">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -111,7 +201,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="<?= $metaTitle ?>">
     <meta property="og:site_name" content="DearMenu">
-    <meta property="og:locale" content="en_US">
+    <meta property="og:locale" content="<?= htmlspecialchars($ogLocale, ENT_QUOTES, 'UTF-8') ?>">
     <meta property="restaurant:contact_phone" content="<?= htmlspecialchars($restaurant['phone_number'], ENT_QUOTES, 'UTF-8') ?>">
     <meta property="restaurant:street_address" content="<?= htmlspecialchars($restaurant['address'], ENT_QUOTES, 'UTF-8') ?>">
 
@@ -147,7 +237,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
         "address": {
             "@type": "PostalAddress",
             "streetAddress": <?= json_encode($restaurant['address']) ?>,
-            "addressCountry": "IN"
+            "addressCountry": <?= json_encode($countryCode) ?>
         },
         "servesCuisine": <?= json_encode(ucfirst($restaurantType)) ?>,
         "hasMenu": {
@@ -169,7 +259,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                             "offers" => [
                                 "@type" => "Offer",
                                 "price" => $item['price'],
-                                "priceCurrency" => "INR",
+                                "priceCurrency" => $currencyCode,
                                 "availability" => "https://schema.org/InStock"
                             ],
                             "image" => !empty($item['image_url']) ? $item['image_url'] : null
@@ -419,7 +509,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
     <div class="relative px-5 pt-12 pb-10">
         <div class="inline-flex items-center gap-1.5 bg-white/15 backdrop-blur-sm rounded-full px-3.5 py-1.5 mb-4 border border-white/10">
             <span class="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"></span>
-            <span class="text-[10px] tracking-[0.15em] uppercase font-semibold text-white/90"><?= $placeLabel ?></span>
+            <span class="text-[10px] tracking-[0.15em] uppercase font-semibold text-white/90"><?= htmlspecialchars($placeLabel, ENT_QUOTES, 'UTF-8') ?></span>
         </div>
 
         <div class="flex items-center gap-4">
@@ -467,13 +557,28 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
             </span>
         </div>
         <div class="relative min-w-0">
-            <p class="text-xs font-extrabold tracking-wide uppercase mb-0.5" style="color:<?= $theme ?>">Special Offer</p>
+            <p class="text-xs font-extrabold tracking-wide uppercase mb-0.5" style="color:<?= $theme ?>"><?= htmlspecialchars($t('special_offer'), ENT_QUOTES, 'UTF-8') ?></p>
             <p class="text-[11px] font-medium text-gray-600 leading-snug">
                 <?= htmlspecialchars($restaurant['promo_text'], ENT_QUOTES, 'UTF-8') ?>
             </p>
         </div>
     </div>
 <?php endif; ?>
+
+<!-- ════════════════════════════════════════════════════════ -->
+<!-- AUTO LOAD STATUS                                         -->
+<!-- ════════════════════════════════════════════════════════ -->
+<div id="menu-load-status"
+     class="hidden mx-4 mt-3 rounded-2xl border px-4 py-2.5 text-xs font-semibold items-center gap-2"
+     role="status" aria-live="polite" data-state="loading"
+     style="background:<?= $theme ?>08; border-color:<?= $theme ?>25; color:<?= $theme ?>">
+    <span id="menu-load-spinner" class="inline-block w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin flex-none" aria-hidden="true"></span>
+    <span id="menu-load-status-text" class="flex-1"></span>
+    <button type="button" id="menu-load-retry"
+            class="hidden underline underline-offset-2 font-bold flex-none">
+        <?= htmlspecialchars($t('retry'), ENT_QUOTES, 'UTF-8') ?>
+    </button>
+</div>
 
 <!-- ════════════════════════════════════════════════════════ -->
 <!-- TABLE BADGE                                              -->
@@ -486,8 +591,8 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
             </svg>
         </div>
         <div>
-            <span class="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Your Table</span>
-            <p class="text-sm font-bold text-gray-900 -mt-0.5">Table <?= $table ?></p>
+            <span class="text-[10px] font-semibold text-gray-400 uppercase tracking-wider"><?= htmlspecialchars($t('your_table'), ENT_QUOTES, 'UTF-8') ?></span>
+            <p class="text-sm font-bold text-gray-900 -mt-0.5"><?= htmlspecialchars($t('table'), ENT_QUOTES, 'UTF-8') ?> <?= $table ?></p>
         </div>
     </div>
 <?php endif; ?>
@@ -495,17 +600,17 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
 <!-- ════════════════════════════════════════════════════════ -->
 <!-- CATEGORY NAVIGATION PILLS                                 -->
 <!-- ════════════════════════════════════════════════════════ -->
-<?php if (count($categories) > 0): ?>
+<?php if ((int)($menuData['visible_categories'] ?? 0) > 0): ?>
 <div class="sticky top-0 z-20 bg-[#FAF7F5]/95 backdrop-blur-lg border-b border-gray-100">
     <div id="cat-nav" class="flex gap-2 px-4 py-3 overflow-x-auto hide-scroll">
-        <button data-cat="all"
+        <button type="button" data-cat="all"
                 class="cat-pill active flex-none px-4 py-2 rounded-full text-xs font-bold transition whitespace-nowrap border"
                 style="border-color:<?= $theme ?>30">
-            All
+            <?= htmlspecialchars($t('all'), ENT_QUOTES, 'UTF-8') ?>
         </button>
         <?php foreach ($categories as $cat): ?>
             <?php if (empty($grouped[$cat['id']])) continue; ?>
-            <button data-cat="<?= $cat['id'] ?>"
+            <button type="button" data-cat="<?= $cat['id'] ?>"
                     class="cat-pill flex-none px-4 py-2 rounded-full text-xs font-bold transition whitespace-nowrap border"
                     style="border-color:<?= $theme ?>20; color:<?= $theme ?>">
                 <?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?>
@@ -518,8 +623,11 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
 <!-- ════════════════════════════════════════════════════════ -->
 <!-- MENU CONTENT                                             -->
 <!-- ════════════════════════════════════════════════════════ -->
-<main id="menu" class="pb-40">
-    <?php if (!empty($categories)): ?>
+<main id="menu" class="pb-40"
+      data-auto-load="<?= $autoLoad ? '1' : '0' ?>"
+      data-menu-signature="<?= htmlspecialchars($menuSignature, ENT_QUOTES, 'UTF-8') ?>"
+      data-total-items="<?= (int)$menuData['total_items'] ?>">
+    <?php if ((int)($menuData['visible_categories'] ?? 0) > 0): ?>
         <?php foreach ($categories as $cat): ?>
             <?php $catItems = $grouped[$cat['id']] ?? []; ?>
             <?php if (empty($catItems)) continue; ?>
@@ -531,7 +639,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                     <div class="cat-hd-bar" style="background:<?= $theme ?>"></div>
                     <h2 style="color:<?= $theme ?>"><?= htmlspecialchars($cat['name'], ENT_QUOTES, 'UTF-8') ?></h2>
                     <span class="cat-n" style="background:<?= $theme ?>10; color:<?= $theme ?>">
-                        <?= count($catItems) ?> <?= count($catItems) === 1 ? 'item' : 'items' ?>
+                        <?= count($catItems) ?> <?= htmlspecialchars($t(count($catItems) === 1 ? 'item' : 'items'), ENT_QUOTES, 'UTF-8') ?>
                     </span>
                 </div>
                 <div class="cat-line"></div>
@@ -550,7 +658,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                             <?php if ($hasImg): ?>
                                 <img src="<?= htmlspecialchars($item['image_url'], ENT_QUOTES, 'UTF-8') ?>"
                                      alt="<?= htmlspecialchars($item['name'], ENT_QUOTES, 'UTF-8') ?>"
-                                     loading="lazy">
+                                     loading="lazy" decoding="async">
                             <?php else: ?>
                                 <div class="no-photo">
                                     <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -571,7 +679,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                             </div>
                             <div class="mcard-foot">
                                 <div class="mcard-price">
-                                    <span class="sym"><?= $sym ?></span>
+                                    <span class="sym"><?= htmlspecialchars($sym, ENT_QUOTES, 'UTF-8') ?></span>
                                     <span class="val"><?= number_format((float)$item['price'], 0) ?></span>
                                 </div>
                                 <div class="item-action">
@@ -581,7 +689,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                                             <line x1="3" y1="6" x2="21" y2="6"/>
                                             <path d="M16 10a4 4 0 01-8 0"/>
                                         </svg>
-                                        Add
+                                        <?= htmlspecialchars($t('add'), ENT_QUOTES, 'UTF-8') ?>
                                     </button>
                                 </div>
                             </div>
@@ -599,8 +707,8 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
                 </svg>
             </div>
-            <p class="text-base font-bold text-gray-400">Menu coming soon</p>
-            <p class="text-xs text-gray-300 mt-1">Check back later</p>
+            <p class="text-base font-bold text-gray-400"><?= htmlspecialchars($t('menu_coming_soon'), ENT_QUOTES, 'UTF-8') ?></p>
+            <p class="text-xs text-gray-300 mt-1"><?= htmlspecialchars($t('check_back_later'), ENT_QUOTES, 'UTF-8') ?></p>
         </div>
     <?php endif; ?>
 </main>
@@ -622,10 +730,10 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                 </div>
                 <div class="min-w-0">
                     <p class="text-white text-sm font-bold leading-tight">
-                        <span id="cart-count">0</span> item<span id="cart-plural" class="hidden">s</span>
+                        <span id="cart-count">0</span> <span id="cart-item-label"><?= htmlspecialchars($t('items'), ENT_QUOTES, 'UTF-8') ?></span>
                     </p>
                     <p class="text-gray-400 text-[11px] mt-0.5 truncate">
-                        Total: <span id="cart-total" class="font-extrabold text-white">₹0</span>
+                        <?= htmlspecialchars($t('total'), ENT_QUOTES, 'UTF-8') ?> <span id="cart-total" class="font-extrabold text-white"><?= htmlspecialchars($symPrefix, ENT_QUOTES, 'UTF-8') ?>0</span>
                     </p>
                 </div>
             </div>
@@ -634,7 +742,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
         <button id="cart-order"
                 class="w-full sm:w-auto flex-none text-white text-sm font-extrabold rounded-xl px-8 py-3.5 transition active:scale-95 shadow-lg"
                 style="background:<?= $theme ?>; box-shadow:0 4px 20px <?= $theme ?>50">
-            Order
+            <?= htmlspecialchars($t('order'), ENT_QUOTES, 'UTF-8') ?>
             <svg class="w-4 h-4 inline-block ml-1 -mt-0.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3"/>
             </svg>
@@ -654,13 +762,13 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                     <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
                 </svg>
             </div>
-            <h3 class="text-lg font-extrabold text-gray-900 mb-1">Order Sent!</h3>
-            <p class="text-sm text-gray-500">Your order has been sent via <?= ucfirst($channel) ?>. We'll confirm shortly.</p>
+            <h3 class="text-lg font-extrabold text-gray-900 mb-1"><?= htmlspecialchars($t('order_sent_title'), ENT_QUOTES, 'UTF-8') ?></h3>
+            <p class="text-sm text-gray-500"><?= htmlspecialchars($t('order_sent_desc', ['channel' => ucfirst($channel)]), ENT_QUOTES, 'UTF-8') ?></p>
         </div>
         <button id="modal-close"
                 class="w-full py-3.5 rounded-xl text-white text-sm font-extrabold transition active:scale-95"
                 style="background:<?= $theme ?>">
-            Done
+            <?= htmlspecialchars($t('done'), ENT_QUOTES, 'UTF-8') ?>
         </button>
     </div>
 </div>
@@ -672,13 +780,30 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
 (() => {
     'use strict';
 
-    const SYM       = <?= json_encode($sym) ?>;
+    const SYM       = <?= json_encode($symPrefix) ?>;
     const THEME     = <?= json_encode($theme) ?>;
     const REST_NAME = <?= json_encode($restaurant['name']) ?>;
     const PHONE     = <?= json_encode($phoneClean) ?>;
     const CHANNEL   = <?= json_encode($channel) ?>;
     const TABLE     = <?= json_encode($table) ?>;
     const WA_BASE   = <?= json_encode($whatsappLink) ?>;
+    const T_ADD     = <?= json_encode($t('add')) ?>;
+    const T_ITEM    = <?= json_encode($t('item')) ?>;
+    const T_ITEMS   = <?= json_encode($t('items')) ?>;
+    const T_TABLE   = <?= json_encode($t('table')) ?>;
+    const T_THANKS  = <?= json_encode($t('thank_you')) ?>;
+    const T_ALL     = <?= json_encode($t('all')) ?>;
+    const T_MENU_SOON = <?= json_encode($t('menu_coming_soon')) ?>;
+    const T_CHECK_BACK = <?= json_encode($t('check_back_later')) ?>;
+    const T_LOADING = <?= json_encode($t('loading_menu')) ?>;
+    const T_LOAD_ERROR = <?= json_encode($t('menu_load_error')) ?>;
+    const MENU_SLUG = <?= json_encode((string)$restaurant['slug']) ?>;
+    const AUTO_LOAD = <?= $autoLoad ? 'true' : 'false' ?>;
+    const MENU_API  = '/api/menu';
+    let currentSignature = <?= json_encode($menuSignature) ?>;
+    let activeCat = 'all';
+    let autoLoadInFlight = false;
+    let autoLoadDone = false;
 
     const cart = {};
 
@@ -687,44 +812,45 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
     const cartBar     = document.getElementById('cart-bar');
     const cartBadge   = document.getElementById('cart-badge');
     const cartCount   = document.getElementById('cart-count');
-    const cartPlural  = document.getElementById('cart-plural');
+    const cartItemLabel = document.getElementById('cart-item-label');
     const cartTotal   = document.getElementById('cart-total');
     const cartOrder   = document.getElementById('cart-order');
     const cartToggle  = document.getElementById('cart-toggle');
     const orderModal  = document.getElementById('order-modal');
     const modalClose  = document.getElementById('modal-close');
     const catNav      = document.getElementById('cat-nav');
+    const loadStatus  = document.getElementById('menu-load-status');
+    const loadStatusText = document.getElementById('menu-load-status-text');
+    const loadSpinner = document.getElementById('menu-load-spinner');
+    const loadRetry   = document.getElementById('menu-load-retry');
 
     // ── Category filter ───────────────────────────
+    function applyCategoryFilter(catId) {
+        activeCat = catId || 'all';
+
+        menuEl.querySelectorAll('[data-cat-section]').forEach(sec => {
+            sec.style.display = (activeCat === 'all' || sec.dataset.catSection === activeCat) ? '' : 'none';
+        });
+
+        if (catNav) {
+            catNav.querySelectorAll('.cat-pill').forEach(p => {
+                const on = p.dataset.cat === activeCat;
+                p.classList.toggle('active', on);
+                p.style.background = on ? THEME : 'transparent';
+                p.style.color = on ? '#fff' : THEME;
+            });
+        }
+    }
+
     if (catNav) {
         catNav.addEventListener('click', e => {
             const pill = e.target.closest('[data-cat]');
             if (!pill) return;
 
-            // Active state
-            catNav.querySelectorAll('.cat-pill').forEach(p => {
-                p.classList.remove('active');
-                p.style.background = 'transparent';
-                p.style.color = THEME;
-            });
-            pill.classList.add('active');
-            pill.style.background = THEME;
-            pill.style.color = '#fff';
+            applyCategoryFilter(pill.dataset.cat);
 
-            const catId = pill.dataset.cat;
-
-            // Show/hide items
-            menuEl.querySelectorAll('[data-cat-section]').forEach(sec => {
-                if (catId === 'all') {
-                    sec.style.display = '';
-                } else {
-                    sec.style.display = sec.dataset.catSection === catId ? '' : 'none';
-                }
-            });
-
-            // Scroll to first visible section
-            if (catId !== 'all') {
-                const target = menuEl.querySelector(`[data-cat-section="${catId}"]`);
+            if (pill.dataset.cat !== 'all') {
+                const target = menuEl.querySelector(`[data-cat-section="${pill.dataset.cat}"]`);
                 if (target) {
                     setTimeout(() => {
                         target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -747,7 +873,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
         if (cart[id]) {
             cart[id].qty++;
         } else {
-            cart[id] = { name, price, qty: 1 };
+            cart[id] = { id: Number(id), name, price, qty: 1 };
         }
 
         const wrap = btn.closest('.item-action') || btn.parentElement;
@@ -775,7 +901,7 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
                 if (wrap) {
                     wrap.innerHTML = `<button type="button" class="btn-add" data-action="add" style="background:${THEME}">
                         <svg class="bag-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
-                        Add
+                        ${T_ADD}
                     </button>`;
                 }
                 renderCart();
@@ -806,13 +932,13 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
             cartBadge.textContent = totalQty;
             cartBadge.classList.remove('hidden');
             cartBar.classList.add('show');
-            cartPlural.classList.toggle('hidden', totalQty === 1);
         } else {
             cartBadge.classList.add('hidden');
             cartBar.classList.remove('show');
         }
 
         cartCount.textContent = totalQty;
+        cartItemLabel.textContent = totalQty === 1 ? T_ITEM : T_ITEMS;
         cartTotal.textContent = SYM + totalPrice.toFixed(0);
     }
 
@@ -822,25 +948,59 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
         if (entries.length === 0) return;
 
         const totalPrice = entries.reduce((s, i) => s + i.price * i.qty, 0);
+        const waWindow = window.open('', '_blank');
 
-        let msg = `*${REST_NAME}*\n`;
-        msg += TABLE ? `Table ${TABLE}\n` : '';
-        msg += `_____________________\n\n`;
+        const fd = new FormData();
+        fd.append('action', 'create_order');
+        fd.append('items', JSON.stringify(entries.map(i => ({ id: i.id, qty: i.qty }))));
+        if (TABLE) fd.append('table', String(TABLE));
 
-        entries.forEach(item => {
-            const total = (item.price * item.qty).toFixed(0);
-            msg += `${item.qty}x  ${item.name}   ${SYM}${total}\n`;
-        });
+        cartOrder.disabled = true;
+        cartOrder.style.opacity = '0.7';
 
-        msg += `_____________________\n`;
-        msg += `*Total: ${SYM}${totalPrice.toFixed(0)}*\n`;
-        msg += `\nMerci !`;
+        fetch('', { method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(r => r.json())
+            .then(d => {
+                cartOrder.disabled = false;
+                cartOrder.style.opacity = '';
+                if (!d || !d.ok) {
+                    if (waWindow) waWindow.close();
+                    alert((d && d.error) ? d.error : 'Could not send order. Please try again.');
+                    return;
+                }
 
-        const encoded = encodeURIComponent(msg);
-        window.open(WA_BASE + '?text=' + encoded, '_blank');
+                let msg = `*${REST_NAME}*\n`;
+                msg += `Order #${d.order_id}\n`;
+                msg += TABLE ? `${T_TABLE} ${TABLE}\n` : '';
+                msg += `_____________________\n\n`;
+                entries.forEach(item => {
+                    const total = (item.price * item.qty).toFixed(0);
+                    msg += `${item.qty}x  ${item.name}   ${SYM}${total}\n`;
+                });
+                msg += `_____________________\n`;
+                msg += `*Total: ${SYM}${totalPrice.toFixed(0)}*\n`;
+                msg += `\n${T_THANKS}`;
 
-        // Show confirmation modal
-        orderModal.classList.remove('hidden');
+                const waUrl = WA_BASE + '?text=' + encodeURIComponent(msg);
+
+                Object.keys(cart).forEach(k => delete cart[k]);
+                renderCart();
+
+                if (waWindow) {
+                    waWindow.location.href = waUrl;
+                } else {
+                    window.open(waUrl, '_blank');
+                }
+
+                // Show confirmation modal
+                orderModal.classList.remove('hidden');
+            })
+            .catch(() => {
+                cartOrder.disabled = false;
+                cartOrder.style.opacity = '';
+                if (waWindow) waWindow.close();
+                alert('Could not send order. Please try again.');
+            });
     });
 
     modalClose.addEventListener('click', () => {
@@ -852,8 +1012,180 @@ $restaurantType = $restaurant['place_type'] ?? 'restaurant';
         window.scrollTo({ top: 0, behavior: 'smooth' });
     });
 
+    // ── Auto Load menu ────────────────────────────
+    function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    function buildMenuItemCard(item) {
+        const name = escapeHtml(item.name);
+        const price = Number(item.price);
+        const priceText = escapeHtml(item.price_display != null ? item.price_display : price.toFixed(0));
+        const hasImg = item.image_url && String(item.image_url).trim() !== '';
+        const imgHtml = hasImg
+            ? `<img src="${escapeHtml(item.image_url)}" alt="${name}" loading="lazy" decoding="async">`
+            : `<div class="no-photo"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>`;
+        const portionHtml = item.portion_info ? `<p class="mcard-sub">${escapeHtml(item.portion_info)}</p>` : '';
+        const inCart = cart[String(item.id)];
+        const actionHtml = inCart
+            ? buildStepper(inCart.qty)
+            : `<button type="button" class="btn-add" data-action="add" style="background:${THEME}">
+                    <svg class="bag-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
+                    ${escapeHtml(T_ADD)}
+                </button>`;
+
+        return `<div class="mcard anim-up" data-item-id="${Number(item.id)}" data-item-name="${name}" data-item-price="${price}" data-item-cat="${Number(item.category_id)}">
+            <div class="mcard-img">${imgHtml}</div>
+            <div class="mcard-body">
+                <div>
+                    <h3 class="mcard-title">${name}</h3>
+                    <div class="mcard-line"></div>
+                    ${portionHtml}
+                </div>
+                <div class="mcard-foot">
+                    <div class="mcard-price"><span class="sym">${escapeHtml(SYM)}</span><span class="val">${priceText}</span></div>
+                    <div class="item-action">${actionHtml}</div>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function renderMenuFromApi(data) {
+        if (!menuEl || !data || !Array.isArray(data.categories)) return;
+
+        const seen = {};
+        const cats = [];
+        data.categories.forEach(cat => {
+            if (!cat || !Array.isArray(cat.items)) return;
+            const items = [];
+            cat.items.forEach(item => {
+                if (!item || item.id == null || Number(item.is_available) === 0) return;
+                const id = String(item.id);
+                if (seen[id]) return;
+                seen[id] = true;
+                items.push(item);
+            });
+            if (items.length > 0) cats.push({ id: Number(cat.id), name: cat.name, items: items });
+        });
+
+        if (cats.length === 0) {
+            menuEl.innerHTML = `<div class="flex flex-col items-center justify-center py-32 text-center px-6">
+                <div class="w-20 h-20 rounded-3xl flex items-center justify-center mb-5" style="background:${THEME}10">
+                    <svg class="w-10 h-10" style="color:${THEME}40" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+                </div>
+                <p class="text-base font-bold text-gray-400">${escapeHtml(T_MENU_SOON)}</p>
+                <p class="text-xs text-gray-300 mt-1">${escapeHtml(T_CHECK_BACK)}</p>
+            </div>`;
+        } else {
+            menuEl.innerHTML = cats.map(cat => {
+                const count = cat.items.length;
+                const countLabel = escapeHtml(count === 1 ? T_ITEM : T_ITEMS);
+                return `<div data-cat-section="${cat.id}">
+                    <div class="cat-hd">
+                        <div class="cat-hd-bar" style="background:${THEME}"></div>
+                        <h2 style="color:${THEME}">${escapeHtml(cat.name)}</h2>
+                        <span class="cat-n" style="background:${THEME}10; color:${THEME}">${count} ${countLabel}</span>
+                    </div>
+                    <div class="cat-line"></div>
+                    <div class="px-4 mt-3 space-y-3">${cat.items.map(buildMenuItemCard).join('')}</div>
+                </div>`;
+            }).join('');
+        }
+
+        if (catNav) {
+            const navWrap = catNav.parentElement;
+            if (cats.length === 0) {
+                if (navWrap) navWrap.style.display = 'none';
+            } else {
+                if (navWrap) navWrap.style.display = '';
+                const allBtn = `<button type="button" data-cat="all" class="cat-pill flex-none px-4 py-2 rounded-full text-xs font-bold transition whitespace-nowrap border" style="border-color:${THEME}30">${escapeHtml(T_ALL)}</button>`;
+                const catBtns = cats.map(cat => `<button type="button" data-cat="${cat.id}" class="cat-pill flex-none px-4 py-2 rounded-full text-xs font-bold transition whitespace-nowrap border" style="border-color:${THEME}20; color:${THEME}">${escapeHtml(cat.name)}</button>`).join('');
+                catNav.innerHTML = allBtn + catBtns;
+                if (!catNav.querySelector(`[data-cat="${activeCat}"]`)) activeCat = 'all';
+                applyCategoryFilter(activeCat);
+            }
+        }
+    }
+
+    function setMenuLoadState(state, message) {
+        if (!loadStatus) return;
+        if (state === 'hidden') {
+            loadStatus.classList.add('hidden');
+            loadStatus.style.display = '';
+            return;
+        }
+        loadStatus.classList.remove('hidden');
+        loadStatus.style.display = 'flex';
+        loadStatus.dataset.state = state;
+        if (loadStatusText) loadStatusText.textContent = message || '';
+        if (loadSpinner) loadSpinner.style.display = state === 'loading' ? 'inline-block' : 'none';
+        if (loadRetry) loadRetry.style.display = state === 'loading' ? 'none' : 'inline-block';
+        if (state === 'loading') {
+            loadStatus.style.background = THEME + '08';
+            loadStatus.style.borderColor = THEME + '25';
+            loadStatus.style.color = THEME;
+        } else {
+            loadStatus.style.background = '#FEF2F2';
+            loadStatus.style.borderColor = '#FECACA';
+            loadStatus.style.color = '#B91C1C';
+        }
+    }
+
+    async function autoLoadMenu(force) {
+        if (!AUTO_LOAD || autoLoadInFlight) return;
+        if (autoLoadDone && !force) return;
+
+        autoLoadInFlight = true;
+        setMenuLoadState('loading', T_LOADING);
+
+        try {
+            const res = await fetch(MENU_API + '?slug=' + encodeURIComponent(MENU_SLUG), {
+                method: 'GET',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            if (!data || data.ok !== true || !Array.isArray(data.categories) || !Array.isArray(data.items)) {
+                throw new Error('Invalid menu response');
+            }
+
+            const uniqueIds = {};
+            data.items.forEach(it => {
+                if (it && it.id != null && Number(it.is_available) !== 0) uniqueIds[String(it.id)] = true;
+            });
+            const domCount = menuEl.querySelectorAll('[data-item-id]').length;
+            const needsRender = typeof data.signature !== 'string'
+                || data.signature !== currentSignature
+                || domCount !== Object.keys(uniqueIds).length;
+
+            if (needsRender) {
+                renderMenuFromApi(data);
+                if (typeof data.signature === 'string') currentSignature = data.signature;
+            }
+
+            autoLoadDone = true;
+            setMenuLoadState('hidden');
+        } catch (err) {
+            autoLoadDone = false;
+            setMenuLoadState('error', T_LOAD_ERROR);
+        } finally {
+            autoLoadInFlight = false;
+        }
+    }
+
+    if (loadRetry) {
+        loadRetry.addEventListener('click', () => { autoLoadMenu(true); });
+    }
+
     // ── Initial render ────────────────────────────
     renderCart();
+    if (AUTO_LOAD) {
+        autoLoadMenu(false);
+    }
 
 })();
 </script>

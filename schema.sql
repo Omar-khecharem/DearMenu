@@ -3,8 +3,11 @@
 -- MySQL 8.0+ | Engine: InnoDB
 -- ============================================================
 
+CREATE DATABASE IF NOT EXISTS dearmenu
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
 
-USE u514769775_dearmenu;
+USE dearmenu;
 
 -- ------------------------------------------------------------
 -- 1. USERS
@@ -28,6 +31,7 @@ CREATE TABLE restaurants (
     slug            VARCHAR(150) NOT NULL,
     address         TEXT NOT NULL,
     country         VARCHAR(50) NOT NULL DEFAULT 'India',
+    region          VARCHAR(100) NULL DEFAULT NULL,
     currency_code   VARCHAR(10) NOT NULL DEFAULT 'INR',
     currency_symbol VARCHAR(5) NOT NULL DEFAULT '₹',
     language        VARCHAR(10) NOT NULL DEFAULT 'en',
@@ -38,6 +42,7 @@ CREATE TABLE restaurants (
     theme_color     ENUM('forest','terracotta','charcoal','wine','ocean','amber') NOT NULL DEFAULT 'wine',
     promo_active    BOOLEAN NOT NULL DEFAULT TRUE,
     promo_text      TEXT NULL,
+    auto_load       BOOLEAN NOT NULL DEFAULT TRUE,
     logo_url        VARCHAR(500) NULL,
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_restaurants_slug (slug),
@@ -70,6 +75,7 @@ CREATE TABLE menu_items (
     is_veg        BOOLEAN NOT NULL DEFAULT TRUE,
     is_available  BOOLEAN NOT NULL DEFAULT TRUE,
     image_url     VARCHAR(500) NULL,
+    sort_order    INT NOT NULL DEFAULT 0,
     CONSTRAINT fk_menu_items_category
         FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
     CONSTRAINT fk_menu_items_restaurant
@@ -95,6 +101,9 @@ CREATE TABLE orders (
     id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     restaurant_id INT UNSIGNED NOT NULL,
     table_number  INT UNSIGNED NULL,
+    order_type    VARCHAR(20) NOT NULL DEFAULT 'dine_in',
+    payment_method VARCHAR(20) NOT NULL DEFAULT 'cash',
+    source        VARCHAR(20) NOT NULL DEFAULT 'pos',
     items         JSON NOT NULL,
     total         DECIMAL(10,2) NOT NULL DEFAULT 0,
     status        ENUM('pending','confirmed','preparing','ready','completed','cancelled') NOT NULL DEFAULT 'pending',

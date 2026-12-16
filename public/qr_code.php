@@ -8,6 +8,7 @@
 session_start();
 
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/locales.php';
 
 // ── Auth gate ──────────────────────────────────────────
 if (empty($_SESSION['user_id'])) {
@@ -31,7 +32,9 @@ if (!$restaurant) {
         'address'         => 'Phoenix Marketcity, Kurla, Mumbai',
         'place_type'      => 'cafe',
         'theme_color'     => 'wine',
-        'currency_symbol' => '₹',
+        'country'         => 'India',
+        'currency_code'   => 'INR',
+        'currency_symbol' => dm_currency_symbol('INR'),
         'language'        => 'en',
     ];
 }
@@ -51,11 +54,11 @@ $totalItems = (int)($db->fetchOne(
 )['cnt'] ?? 0);
 if ($totalItems === 0) $totalItems = 42;
 
-$langCount = (int)($db->fetchOne(
-    'SELECT COUNT(DISTINCT language) AS cnt FROM restaurants WHERE id = :id',
-    ['id' => $restaurant['id']]
+$langCount = count(dm_languages());
+$ordersCount = (int)($db->fetchOne(
+    'SELECT COUNT(*) AS cnt FROM orders WHERE restaurant_id = :rid',
+    ['rid' => $restaurant['id']]
 )['cnt'] ?? 0);
-if ($langCount === 0) $langCount = 16;
 
 // ── Theme color mapping ────────────────────────────────
 $themeMap = [
@@ -170,7 +173,9 @@ $activeNav = 'QR Code';
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive ? 'active' : '' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                     <?= $item['label'] ?>
-                    <?php if ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php elseif ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>
@@ -206,6 +211,9 @@ $activeNav = 'QR Code';
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                     <?= $item['label'] ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count-mobile" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>

@@ -8,6 +8,7 @@
 session_start();
 
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/locales.php';
 
 // Generate CSRF token if not present
 if (empty($_SESSION['csrf_token'])) {
@@ -55,15 +56,20 @@ if (!$restaurant) {
         'address'         => 'Phoenix Marketcity, Kurla, Mumbai',
         'phone_number'    => '+91 98765 43210',
         'order_channel'   => 'whatsapp',
+        'country'         => 'India',
+        'region'          => null,
         'currency_code'   => 'INR',
-        'currency_symbol' => '₹',
+        'currency_symbol' => dm_currency_symbol('INR'),
         'theme_color'     => 'wine',
         'promo_active'    => 1,
         'promo_text'      => 'Buy any Grande beverage, get a Tall free - 4-6 PM',
+        'auto_load'       => 1,
         'place_type'      => 'cafe',
         'language'        => 'en',
     ];
 }
+
+$autoLoad = isset($restaurant['auto_load']) ? ((int)$restaurant['auto_load'] === 1) : true;
 
 // ── Counts ─────────────────────────────────────────────
 $itemCount = (int)($db->fetchOne(
@@ -77,6 +83,11 @@ $catCount = (int)($db->fetchOne(
     ['rid' => $restaurant['id']]
 )['cnt'] ?? 0);
 if ($catCount === 0) $catCount = 3;
+
+$ordersCount = (int)($db->fetchOne(
+    'SELECT COUNT(*) AS cnt FROM orders WHERE restaurant_id = :rid',
+    ['rid' => $restaurant['id']]
+)['cnt'] ?? 0);
 
 // ── Handle POST ────────────────────────────────────────
 $success = '';
@@ -166,21 +177,82 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $success = 'Promotion updated.';
     }
 
+    if ($action === 'update_auto_load') {
+        $newAutoLoad = ((string)($_POST['auto_load'] ?? '0') === '1') ? 1 : 0;
+        $db->query(
+            'UPDATE restaurants SET auto_load = :al WHERE id = :id',
+            ['al' => $newAutoLoad, 'id' => $restaurant['id']]
+        );
+        $restaurant['auto_load'] = $newAutoLoad;
+        $autoLoad = ($newAutoLoad === 1);
+        $success = $autoLoad ? 'Auto Load enabled.' : 'Auto Load disabled.';
+    }
+
     if ($action === 'update_currency') {
-        $currencies = [
-            'INR' => ['INR', '₹'], 'USD' => ['USD', '$'], 'GBP' => ['GBP', '£'],
-            'AED' => ['AED', 'د.إ'], 'EUR' => ['EUR', '€'], 'CAD' => ['CAD', 'C$'],
-            'AUD' => ['AUD', 'A$'], 'SGD' => ['SGD', 'S$'], 'JPY' => ['JPY', '¥'],
-        ];
-        $code = $_POST['currency'] ?? 'INR';
+        $currencies = dm_currencies();
+        $code = strtoupper(trim((string)($_POST['currency'] ?? 'INR')));
         if (isset($currencies[$code])) {
             $db->query(
                 'UPDATE restaurants SET currency_code = :cc, currency_symbol = :cs WHERE id = :id',
-                ['cc' => $currencies[$code][0], 'cs' => $currencies[$code][1], 'id' => $restaurant['id']]
+                ['cc' => $currencies[$code]['code'], 'cs' => $currencies[$code]['symbol'], 'id' => $restaurant['id']]
             );
-            $restaurant['currency_code']   = $currencies[$code][0];
-            $restaurant['currency_symbol'] = $currencies[$code][1];
+            $restaurant['currency_code']   = $currencies[$code]['code'];
+            $restaurant['currency_symbol'] = $currencies[$code]['symbol'];
             $success = 'Currency updated.';
+        }
+    }
+
+    if ($action === 'update_locale') {
+        $currencies = dm_currencies();
+        $languages = dm_languages();
+        $destKey = trim((string)($_POST['destination'] ?? 'keep'));
+        $currencyCode = strtoupper(trim((string)($_POST['currency'] ?? '')));
+        $languageCode = strtolower(trim((string)($_POST['language'] ?? '')));
+
+        $newCountry = (string)($restaurant['country'] ?? 'India');
+        $newRegion = $restaurant['region'] ?? null;
+        $valid = true;
+
+        if ($destKey !== 'keep') {
+            $dest = dm_destination($destKey);
+            if ($dest === null) {
+                $valid = false;
+                $error = 'Please select a valid country or destination.';
+            } else {
+                $newCountry = $dest['country'];
+                $newRegion = $dest['region'];
+            }
+        }
+        if (!isset($currencies[$currencyCode])) {
+            $valid = false;
+            $error = 'Please select a valid currency.';
+        }
+        if (!isset($languages[$languageCode])) {
+            $valid = false;
+            $error = 'Please select a valid menu language.';
+        }
+
+        if ($valid) {
+            $db->query(
+                'UPDATE restaurants
+                 SET country = :country, region = :region, currency_code = :cc,
+                     currency_symbol = :cs, language = :lang
+                 WHERE id = :id',
+                [
+                    'country' => $newCountry,
+                    'region'  => $newRegion,
+                    'cc'      => $currencies[$currencyCode]['code'],
+                    'cs'      => $currencies[$currencyCode]['symbol'],
+                    'lang'    => $languageCode,
+                    'id'      => $restaurant['id'],
+                ]
+            );
+            $restaurant['country']         = $newCountry;
+            $restaurant['region']          = $newRegion;
+            $restaurant['currency_code']   = $currencies[$currencyCode]['code'];
+            $restaurant['currency_symbol'] = $currencies[$currencyCode]['symbol'];
+            $restaurant['language']        = $languageCode;
+            $success = 'Location, currency and menu language updated.';
         }
     }
 
@@ -203,6 +275,19 @@ $placeLabels = [
     'bar' => 'BAR', 'ice_cream' => 'ICE CREAM', 'juice_corner' => 'JUICE CORNER',
 ];
 $placeLabel = $placeLabels[$restaurant['place_type']] ?? 'RESTAURANT';
+
+$destinations = dm_destinations();
+$currencies = dm_currencies();
+$languages = dm_languages();
+$currentCountry = (string)($restaurant['country'] ?? 'India');
+$currentRegion = trim((string)($restaurant['region'] ?? ''));
+$currentDestination = dm_destination_from_country_region($currentCountry, $currentRegion !== '' ? $currentRegion : null);
+$currentDestKey = $currentDestination !== null ? $currentDestination['key'] : 'keep';
+$currentDestLabel = $currentDestination !== null
+    ? $currentDestination['label']
+    : trim($currentCountry . ($currentRegion !== '' ? ', ' . $currentRegion : ''));
+$currentCurrency = dm_restaurant_currency_code($restaurant);
+$currentLanguage = dm_normalize_language((string)($restaurant['language'] ?? 'en'));
 
 $activeNav = 'Settings';
 $host = $_SERVER['HTTP_HOST'] ?? 'localhost:8000';
@@ -270,7 +355,9 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                         <path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/>
                     </svg>
                     <?= $item['label'] ?>
-                    <?php if ($isActive): ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php elseif ($isActive): ?>
                         <span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span>
                     <?php endif; ?>
                 </a>
@@ -308,6 +395,9 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                     <?= $item['label'] ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count-mobile" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>
@@ -482,27 +572,121 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                 </form>
             </div>
 
-            <!-- ═══════ CARD: Currency ═══════ -->
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-                <h2 class="text-sm font-bold text-gray-900 mb-5">Currency</h2>
+            <!-- ═══════ CARD: Auto Load ═══════ -->
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6" id="auto-load-card">
+                <h2 class="text-sm font-bold text-gray-900 mb-1">Auto Load</h2>
+                <p class="text-xs text-gray-500 mb-4">Automatically load all categories and available menu items when customers open your public menu. When off, the full menu still appears without auto-loading.</p>
                 <form method="POST" action="">
                     <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="action" value="update_currency">
-                    <select name="currency"
-                            class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
-                        <?php
-                        $currencies = [
-                            'INR' => 'Indian Rupee (₹)', 'USD' => 'US Dollar ($)', 'GBP' => 'British Pound (£)',
-                            'AED' => 'UAE Dirham (د.إ)', 'EUR' => 'Euro (€)', 'CAD' => 'Canadian Dollar (C$)',
-                            'AUD' => 'Australian Dollar (A$)', 'SGD' => 'Singapore Dollar (S$)', 'JPY' => 'Japanese Yen (¥)',
-                        ];
-                        foreach ($currencies as $code => $label):
-                        ?>
-                            <option value="<?= $code ?>" <?= $restaurant['currency_code'] === $code ? 'selected' : '' ?>><?= $label ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                    <input type="hidden" name="action" value="update_auto_load">
+                    <div class="flex items-center justify-between gap-4">
+                        <div>
+                            <span class="text-sm font-medium text-gray-700">Enable Auto Load</span>
+                            <p id="auto-load-state" class="text-xs text-gray-400 mt-0.5"><?= $autoLoad ? 'Enabled' : 'Disabled' ?></p>
+                        </div>
+                        <button type="button" id="auto-load-toggle" role="switch"
+                                aria-checked="<?= $autoLoad ? 'true' : 'false' ?>" aria-label="Toggle Auto Load"
+                                class="relative inline-flex h-6 w-11 flex-none items-center rounded-full transition <?= $autoLoad ? 'bg-[#22C55E]' : 'bg-gray-300' ?>">
+                            <span class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition <?= $autoLoad ? 'translate-x-6' : 'translate-x-1' ?>"></span>
+                        </button>
+                        <input type="hidden" id="auto_load_input" name="auto_load" value="<?= $autoLoad ? '1' : '0' ?>">
+                    </div>
                     <button type="submit" class="mt-4 bg-[#111827] text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 transition">
-                        Save currency
+                        Save Auto Load
+                    </button>
+                </form>
+            </div>
+
+            <!-- ═══════ CARD: Location, currency & menu language ═══════ -->
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                <h2 class="text-sm font-bold text-gray-900 mb-1">Location, currency &amp; menu language</h2>
+                <p class="text-xs text-gray-500 mb-5">Currency is suggested from your destination and can be changed manually. Menu language only applies to the customer-facing menu.</p>
+                <form method="POST" action="">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="action" value="update_locale">
+
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="settings_destination_search">Country / destination</label>
+                            <input type="hidden" id="settings_destination" name="destination" value="<?= htmlspecialchars($currentDestKey, ENT_QUOTES, 'UTF-8') ?>">
+                            <div class="relative" id="settings-destination-picker">
+                                <div class="relative">
+                                    <svg class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/>
+                                    </svg>
+                                    <input id="settings_destination_search" type="text" autocomplete="off" role="combobox"
+                                           aria-expanded="false" aria-controls="settings_destination_options" aria-autocomplete="list"
+                                           value="<?= htmlspecialchars($currentDestLabel, ENT_QUOTES, 'UTF-8') ?>"
+                                           placeholder="Search country or destination..."
+                                           class="w-full rounded-xl border border-gray-300 pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                                </div>
+                                <div id="settings_destination_options" role="listbox"
+                                     class="hidden absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg py-1">
+                                    <?php if ($currentDestination === null): ?>
+                                        <button type="button" role="option"
+                                                data-dest-key="keep"
+                                                data-dest-label="<?= htmlspecialchars($currentDestLabel, ENT_QUOTES, 'UTF-8') ?>"
+                                                data-dest-currency=""
+                                                data-dest-search="<?= htmlspecialchars(strtolower($currentCountry . ' ' . $currentRegion . ' keep current'), ENT_QUOTES, 'UTF-8') ?>"
+                                                aria-selected="true"
+                                                class="dest-option w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 transition bg-gray-50">
+                                            <span class="block font-medium text-gray-900">Keep current — <?= htmlspecialchars($currentDestLabel, ENT_QUOTES, 'UTF-8') ?></span>
+                                            <span class="block text-[11px] text-gray-400">Keep your existing country and region</span>
+                                        </button>
+                                    <?php endif; ?>
+                                    <?php foreach ($destinations as $key => $dest): ?>
+                                        <?php
+                                        $destSearch = strtolower(implode(' ', array_filter([
+                                            $key, $dest['label'], $dest['country'], $dest['region'] ?? '',
+                                            $dest['currency'], dm_currency_label($dest['currency']),
+                                        ])));
+                                        ?>
+                                        <button type="button" role="option"
+                                                data-dest-key="<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>"
+                                                data-dest-label="<?= htmlspecialchars($dest['label'], ENT_QUOTES, 'UTF-8') ?>"
+                                                data-dest-currency="<?= htmlspecialchars($dest['currency'], ENT_QUOTES, 'UTF-8') ?>"
+                                                data-dest-search="<?= htmlspecialchars($destSearch, ENT_QUOTES, 'UTF-8') ?>"
+                                                aria-selected="<?= $currentDestKey === $key ? 'true' : 'false' ?>"
+                                                class="dest-option w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 transition
+                                                       <?= $currentDestKey === $key ? 'bg-gray-50' : '' ?>">
+                                            <span class="block font-medium text-gray-900"><?= htmlspecialchars($dest['label'], ENT_QUOTES, 'UTF-8') ?></span>
+                                            <span class="block text-[11px] text-gray-400">
+                                                <?= htmlspecialchars($dest['country'], ENT_QUOTES, 'UTF-8') ?>
+                                                <?= !empty($dest['region']) ? '· ' . htmlspecialchars($dest['region'], ENT_QUOTES, 'UTF-8') : '' ?>
+                                                · <?= htmlspecialchars($dest['currency'] . ' ' . dm_currency_symbol($dest['currency']), ENT_QUOTES, 'UTF-8') ?>
+                                            </span>
+                                        </button>
+                                    <?php endforeach; ?>
+                                    <p id="settings_destination_empty" class="hidden px-4 py-3 text-xs text-gray-400">No matching destination.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="settings_currency">Currency</label>
+                                <select id="settings_currency" name="currency"
+                                        class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                                    <?php foreach ($currencies as $code => $cur): ?>
+                                        <option value="<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>" <?= $currentCurrency === $code ? 'selected' : '' ?>><?= htmlspecialchars($cur['name'] . ' (' . $cur['symbol'] . ')', ENT_QUOTES, 'UTF-8') ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="settings_language">Menu language</label>
+                                <select id="settings_language" name="language"
+                                        class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                                    <?php foreach ($languages as $code => $lang): ?>
+                                        <option value="<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>" title="<?= htmlspecialchars($lang['name'], ENT_QUOTES, 'UTF-8') ?>" <?= $currentLanguage === $code ? 'selected' : '' ?>><?= htmlspecialchars($lang['label'], ENT_QUOTES, 'UTF-8') ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                        </div>
+                        <p class="text-[11px] text-gray-400">Your restaurant name and menu item names/descriptions are never translated.</p>
+                    </div>
+
+                    <button type="submit" class="mt-5 bg-[#111827] text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 transition">
+                        Save regional settings
                     </button>
                 </form>
             </div>
@@ -635,6 +819,105 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                 promoToggle.querySelector('span').classList.toggle('translate-x-6', !on);
                 promoToggle.querySelector('span').classList.toggle('translate-x-1', on);
                 promoFields.classList.toggle('hidden', on);
+            });
+        }
+
+        var autoLoadToggle = document.getElementById('auto-load-toggle');
+        var autoLoadInput  = document.getElementById('auto_load_input');
+        var autoLoadState  = document.getElementById('auto-load-state');
+        if (autoLoadToggle && autoLoadInput) {
+            autoLoadToggle.addEventListener('click', function() {
+                var next = autoLoadInput.value !== '1';
+                autoLoadInput.value = next ? '1' : '0';
+                autoLoadToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+                autoLoadToggle.classList.toggle('bg-[#22C55E]', next);
+                autoLoadToggle.classList.toggle('bg-gray-300', !next);
+                var thumb = autoLoadToggle.querySelector('span');
+                if (thumb) {
+                    thumb.classList.toggle('translate-x-6', next);
+                    thumb.classList.toggle('translate-x-1', !next);
+                }
+                if (autoLoadState) autoLoadState.textContent = next ? 'Enabled' : 'Disabled';
+            });
+        }
+
+        /* ── Searchable destination selector + auto-suggested currency ── */
+        var destPicker   = document.getElementById('settings-destination-picker');
+        var destSearch   = document.getElementById('settings_destination_search');
+        var destOptions  = document.getElementById('settings_destination_options');
+        var destEmpty    = document.getElementById('settings_destination_empty');
+        var destHidden   = document.getElementById('settings_destination');
+        var currencySel  = document.getElementById('settings_currency');
+        if (destPicker && destSearch && destOptions && destHidden && currencySel) {
+            var destBtns = Array.prototype.slice.call(destOptions.querySelectorAll('.dest-option'));
+
+            var filterDest = function(query) {
+                var q = query.trim().toLowerCase();
+                var visible = 0;
+                destBtns.forEach(function(btn) {
+                    var hay = (btn.dataset.destSearch || '').toLowerCase();
+                    var show = q === '' || hay.indexOf(q) !== -1;
+                    btn.classList.toggle('hidden', !show);
+                    if (show) visible++;
+                });
+                if (destEmpty) destEmpty.classList.toggle('hidden', visible > 0);
+            };
+
+            var openDest = function() {
+                destOptions.classList.remove('hidden');
+                destSearch.setAttribute('aria-expanded', 'true');
+            };
+            var closeDest = function() {
+                destOptions.classList.add('hidden');
+                destSearch.setAttribute('aria-expanded', 'false');
+            };
+            var selectDest = function(btn) {
+                destHidden.value = btn.dataset.destKey || 'keep';
+                destSearch.value = btn.dataset.destLabel || '';
+                destBtns.forEach(function(b) {
+                    var active = b === btn;
+                    b.classList.toggle('bg-gray-50', active);
+                    b.setAttribute('aria-selected', active ? 'true' : 'false');
+                });
+                var suggested = btn.dataset.destCurrency || '';
+                if (suggested && Array.prototype.some.call(currencySel.options, function(o) { return o.value === suggested; })) {
+                    currencySel.value = suggested;
+                }
+                closeDest();
+            };
+
+            destSearch.addEventListener('focus', function() {
+                filterDest('');
+                openDest();
+                destSearch.select();
+            });
+            destSearch.addEventListener('input', function() {
+                filterDest(destSearch.value);
+                openDest();
+            });
+            destSearch.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') {
+                    var selected = destOptions.querySelector('.dest-option[aria-selected="true"]');
+                    if (selected) destSearch.value = selected.dataset.destLabel || destSearch.value;
+                    closeDest();
+                } else if (e.key === 'Enter') {
+                    var selectedNow = destOptions.querySelector('.dest-option[aria-selected="true"]');
+                    if (selectedNow && destSearch.value === selectedNow.dataset.destLabel) {
+                        closeDest();
+                        return;
+                    }
+                    var firstVisible = destBtns.filter(function(b) { return !b.classList.contains('hidden'); })[0];
+                    if (firstVisible) {
+                        e.preventDefault();
+                        selectDest(firstVisible);
+                    }
+                }
+            });
+            destBtns.forEach(function(btn) {
+                btn.addEventListener('click', function() { selectDest(btn); });
+            });
+            document.addEventListener('click', function(e) {
+                if (!destPicker.contains(e.target)) closeDest();
             });
         }
 

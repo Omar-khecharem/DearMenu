@@ -5,17 +5,23 @@
  */
 session_start();
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/locales.php';
+require_once __DIR__ . '/config/default_menu.php';
 
 if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
 
 $db = Database::getInstance();
 $restaurant = $db->fetchOne('SELECT * FROM restaurants WHERE user_id = :uid LIMIT 1', ['uid' => (int)$_SESSION['user_id']]);
-if (!$restaurant) { header('Location: register_step1.php'); exit; }
+if (!$restaurant) { header('Location: /register'); exit; }
 
 $rid   = (int)$restaurant['id'];
-$sym   = $restaurant['currency_symbol'] ?? '₹';
-$phone = preg_replace('/[^\d]/', '', $restaurant['phone_number'] ?? '');
-$channel = $restaurant['order_channel'] ?? 'whatsapp';
+try {
+    dm_seed_default_menu_if_empty($db, $rid);
+} catch (\Throwable $e) {
+    error_log('Default menu seed failed: ' . $e->getMessage());
+}
+$sym   = dm_restaurant_currency_symbol($restaurant);
+$symPrefix = dm_currency_prefix($sym);
 
 $themeMap = ['forest'=>'#046A38','terracotta'=>'#C85A32','charcoal'=>'#2B2B2B','wine'=>'#722F37','ocean'=>'#1D5D9B','amber'=>'#C68B59'];
 $themeHex = $themeMap[$restaurant['theme_color']] ?? '#722F37';
@@ -30,27 +36,58 @@ foreach ($items as $item) { $grouped[$item['category_id']][] = $item; }
 
 $totalItems  = count($items);
 $totalCats   = count($categories);
-$activeNav   = 'POS';
 
-$waBase = $channel === 'telegram' ? 'https://t.me/' . ltrim($phone,'0') : 'https://wa.me/' . $phone;
+$tableRows = $db->fetchAll('SELECT table_number FROM tables WHERE restaurant_id = :rid ORDER BY table_number ASC', ['rid' => $rid]);
+$tableNumbers = array_map(static fn(array $t): int => (int)$t['table_number'], $tableRows);
+if (empty($tableNumbers)) { $tableNumbers = range(1, 10); }
+
+$activeNav   = 'POS';
+$ordersCount = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM orders WHERE restaurant_id = :rid', ['rid' => $rid])['cnt'] ?? 0);
 
 // ── AJAX: Create order from POS ──
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'create_order') {
     header('Content-Type: application/json');
     $itemsJson = $_POST['items'] ?? '[]';
-    $total = (float)($_POST['total'] ?? 0);
+    $total = max(0, (float)($_POST['total'] ?? 0));
     $itemsData = json_decode($itemsJson, true);
     if (!is_array($itemsData) || empty($itemsData)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'No items']);
         exit;
     }
+
+    $orderType = (string)($_POST['order_type'] ?? 'dine_in');
+    if (!in_array($orderType, ['dine_in', 'takeaway', 'delivery'], true)) { $orderType = 'dine_in'; }
+    $paymentMethod = (string)($_POST['payment_method'] ?? 'cash');
+    if (!in_array($paymentMethod, ['cash', 'card', 'upi'], true)) { $paymentMethod = 'cash'; }
+    $tableNumber = null;
+    if ($orderType === 'dine_in') {
+        $tableCandidate = (int)($_POST['table_number'] ?? 1);
+        if ($tableCandidate > 0) { $tableNumber = $tableCandidate; }
+    }
+
     $db->query(
-        'INSERT INTO orders (restaurant_id, items, total, status) VALUES (:rid, :items, :total, "pending")',
-        ['rid' => $rid, 'items' => $itemsJson, 'total' => $total]
+        'INSERT INTO orders (restaurant_id, table_number, order_type, payment_method, source, items, total, status)
+         VALUES (:rid, :tn, :ot, :pm, :src, :items, :total, :status)',
+        [
+            'rid'    => $rid,
+            'tn'     => $tableNumber,
+            'ot'     => $orderType,
+            'pm'     => $paymentMethod,
+            'src'    => 'pos',
+            'items'  => $itemsJson,
+            'total'  => $total,
+            'status' => 'pending',
+        ]
     );
     $orderId = $db->lastInsertId();
-    echo json_encode(['ok' => true, 'order_id' => (int)$orderId]);
+    echo json_encode([
+        'ok'             => true,
+        'order_id'       => (int)$orderId,
+        'order_type'     => $orderType,
+        'payment_method' => $paymentMethod,
+        'table_number'   => $tableNumber,
+    ]);
     exit;
 }
 ?>
@@ -83,6 +120,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
 </head>
 <body class="bg-gray-50">
 
+<div id="pos-toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] hidden max-w-[90vw] rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg"></div>
+
 <div class="flex h-screen">
 
     <!-- ═══ SIDEBAR DESKTOP ═══ -->
@@ -107,7 +146,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                     <?= $item['label'] ?>
-                    <?php if ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php elseif ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>
@@ -140,6 +181,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                     <?= $item['label'] ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count-mobile" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>
@@ -218,7 +262,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
                                         <p class="text-[10px] text-gray-400 mb-2 truncate"><?= htmlspecialchars($item['portion_info'],ENT_QUOTES,'UTF-8') ?></p>
                                     <?php endif; ?>
                                     <div class="mt-auto pt-1 flex items-center justify-between">
-                                        <span class="text-sm sm:text-base font-extrabold" style="color:<?= $themeHex ?>"><?= $sym ?><?= number_format((float)$item['price'],0) ?></span>
+                                        <span class="text-sm sm:text-base font-extrabold" style="color:<?= $themeHex ?>"><?= htmlspecialchars(dm_money($item['price'], $restaurant), ENT_QUOTES, 'UTF-8') ?></span>
                                         <span class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-white text-lg font-bold transition" style="background:<?= $themeHex ?>;box-shadow:0 2px 8px <?= $themeHex ?>40">+</span>
                                     </div>
                                 </div>
@@ -263,23 +307,85 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
 <script>
 (() => {
     'use strict';
-    const SYM = <?= json_encode($sym) ?>;
+    const SYM = <?= json_encode($symPrefix) ?>;
     const THEME = <?= json_encode($themeHex) ?>;
-    const WA_BASE = <?= json_encode($waBase) ?>;
-    const REST_NAME = <?= json_encode($restaurant['name']) ?>;
-    const CHANNEL = <?= json_encode($channel) ?>;
 
-    const cart = {};
+    const tickets = {};
     const posItems = document.getElementById('pos-items');
     const badge = document.getElementById('pos-badge');
     const mobileDrawer = document.getElementById('pos-mobile-drawer');
+    const ORDER_TYPE_LABELS = { dine_in: 'Dine-in', takeaway: 'Takeaway', delivery: 'Delivery' };
+    const PAYMENT_LABELS = { cash: 'Cash', card: 'Card', upi: 'UPI' };
+    let orderType = 'dine_in';
+    let paymentMethod = 'cash';
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    function currentTable() {
+        const select = document.querySelector('.pos-table-select');
+        return select ? select.value : '1';
+    }
+
+    function ticketKey() {
+        return orderType === 'dine_in' ? 'table:' + currentTable() : orderType;
+    }
+
+    function getTicket() {
+        const key = ticketKey();
+        if (!tickets[key]) tickets[key] = {};
+        return tickets[key];
+    }
+
+    function showPosToast(message, isError = true) {
+        const el = document.getElementById('pos-toast');
+        if (!el) return;
+        el.textContent = message;
+        el.classList.toggle('bg-red-600', isError);
+        el.classList.toggle('bg-green-600', !isError);
+        el.classList.remove('hidden');
+        clearTimeout(el._timer);
+        el._timer = setTimeout(() => el.classList.add('hidden'), 3000);
+    }
+
+    function syncOrderTypeUI() {
+        document.querySelectorAll('.pos-order-type').forEach(btn => {
+            const active = btn.dataset.orderType === orderType;
+            btn.classList.toggle('bg-white', active);
+            btn.classList.toggle('text-gray-900', active);
+            btn.classList.toggle('shadow-sm', active);
+            btn.classList.toggle('text-gray-500', !active);
+            btn.classList.toggle('hover:text-gray-700', !active);
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        document.querySelectorAll('.pos-table-wrap').forEach(wrap => {
+            wrap.classList.toggle('hidden', orderType !== 'dine_in');
+        });
+    }
+
+    function syncPaymentUI() {
+        document.querySelectorAll('.pos-payment-btn').forEach(btn => {
+            const active = btn.dataset.payment === paymentMethod;
+            btn.classList.toggle('border-gray-900', active);
+            btn.classList.toggle('bg-gray-900', active);
+            btn.classList.toggle('text-white', active);
+            btn.classList.toggle('border-gray-200', !active);
+            btn.classList.toggle('bg-white', !active);
+            btn.classList.toggle('text-gray-600', !active);
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+    }
 
     // ── Add item ──────────────────────────────
     posItems.addEventListener('click', e => {
         const card = e.target.closest('[data-pid]');
         if (!card) return;
-        const id = card.dataset.pid, name = card.dataset.pname, price = parseFloat(card.dataset.pprice);
-        if (cart[id]) { cart[id].qty++; } else { cart[id] = { name, price, qty: 1 }; }
+        const cart = getTicket();
+        const id = card.dataset.pid, name = card.dataset.pname, price = parseFloat(card.dataset.pprice) || 0;
+        if (cart[id]) { cart[id].qty++; } else { cart[id] = { id, name, price, qty: 1 }; }
         card.classList.add('pulse');
         setTimeout(() => card.classList.remove('pulse'), 300);
         renderOrder();
@@ -300,9 +406,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
 
     // ── Render order ──────────────────────────
     function renderOrder() {
-        const entries = Object.values(cart);
+        const entries = Object.values(getTicket());
         const totalQty = entries.reduce((s,i) => s+i.qty, 0);
         const totalPrice = entries.reduce((s,i) => s+i.price*i.qty, 0);
+
+        document.querySelectorAll('.pos-ticket-context').forEach(el => {
+            const contextLabel = orderType === 'dine_in' ? 'Table ' + currentTable() : (ORDER_TYPE_LABELS[orderType] || 'POS');
+            el.textContent = contextLabel + ' · POS order';
+        });
 
         // Badge
         if (totalQty > 0) { badge.textContent = totalQty; badge.classList.remove('hidden'); }
@@ -311,18 +422,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
         // Lines (both desktop & mobile)
         document.querySelectorAll('.pos-order-lines').forEach(lines => {
             if (entries.length === 0) {
-                lines.innerHTML = '<div class="text-center py-12 text-gray-300"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" stroke-width="1" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-8 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg><p class="text-sm font-medium">No items yet</p><p class="text-xs mt-1">Tap a menu item to add</p></div>';
+                lines.innerHTML = '<div class="text-center py-10 text-gray-300"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" stroke-width="1" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg><p class="text-sm font-semibold text-gray-400">Ticket is empty</p><p class="text-xs mt-1">Tap a menu item to add</p></div>';
             } else {
                 lines.innerHTML = entries.map(i => `
-                    <div class="order-line flex items-center gap-3 py-2.5 border-b border-gray-50 last:border-0" data-oid="${i.name}">
+                    <div class="order-line flex items-center gap-3 py-2.5 border-b border-gray-50 last:border-0" data-oid="${escapeHtml(i.id)}">
                         <div class="flex-1 min-w-0">
-                            <p class="text-sm font-semibold text-gray-900 truncate">${i.name}</p>
+                            <p class="text-sm font-semibold text-gray-900 truncate">${escapeHtml(i.name)}</p>
                             <p class="text-xs text-gray-400">${SYM}${i.price.toFixed(0)} each</p>
                         </div>
                         <div class="flex items-center gap-2">
-                            <button type="button" data-odec="${i.name}" class="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-600 font-bold text-sm hover:bg-gray-200 transition">&minus;</button>
+                            <button type="button" data-odec="${escapeHtml(i.id)}" class="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-600 font-bold text-sm hover:bg-gray-200 transition">&minus;</button>
                             <span class="text-sm font-bold min-w-[20px] text-center">${i.qty}</span>
-                            <button type="button" data-oinc="${i.name}" class="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-sm transition" style="background:${THEME}">+</button>
+                            <button type="button" data-oinc="${escapeHtml(i.id)}" class="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-sm transition" style="background:${THEME}">+</button>
                         </div>
                         <span class="text-sm font-extrabold min-w-[50px] text-right" style="color:${THEME}">${SYM}${(i.price*i.qty).toFixed(0)}</span>
                     </div>
@@ -342,55 +453,93 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
         });
     }
 
+    // ── Order type / payment / table ──────────
+    document.addEventListener('click', e => {
+        const typeBtn = e.target.closest('.pos-order-type');
+        if (typeBtn) {
+            orderType = typeBtn.dataset.orderType || 'dine_in';
+            syncOrderTypeUI();
+            renderOrder();
+            return;
+        }
+        const payBtn = e.target.closest('.pos-payment-btn');
+        if (payBtn) {
+            paymentMethod = payBtn.dataset.payment || 'cash';
+            syncPaymentUI();
+        }
+    });
+
+    document.addEventListener('change', e => {
+        if (!e.target.classList.contains('pos-table-select')) return;
+        document.querySelectorAll('.pos-table-select').forEach(sel => { sel.value = e.target.value; });
+        renderOrder();
+    });
+
     // ── Qty controls (event delegation) ──────
     document.addEventListener('click', e => {
         const inc = e.target.closest('[data-oinc]');
         const dec = e.target.closest('[data-odec]');
         if (!inc && !dec) return;
-        const name = (inc || dec).dataset.oinc || (inc || dec).dataset.odec;
-        if (!cart[name]) return;
-        if (inc) { cart[name].qty++; }
-        else { cart[name].qty--; if (cart[name].qty <= 0) delete cart[name]; }
+        const id = (inc || dec).dataset.oinc || (inc || dec).dataset.odec;
+        const cart = getTicket();
+        if (!cart[id]) return;
+        if (inc) { cart[id].qty++; }
+        else { cart[id].qty--; if (cart[id].qty <= 0) delete cart[id]; }
         renderOrder();
     });
 
-    // ── Send order ────────────────────────────
+    // ── Place order ───────────────────────────
     document.addEventListener('click', e => {
         const btn = e.target.closest('.pos-send-btn');
         if (!btn) return;
+        const submitKey = ticketKey();
+        const cart = tickets[submitKey] || (tickets[submitKey] = {});
         const entries = Object.values(cart);
         if (!entries.length) return;
         const total = entries.reduce((s,i) => s+i.price*i.qty, 0);
+        const tableSelect = document.querySelector('.pos-table-select');
+        const tableNumber = orderType === 'dine_in' && tableSelect ? tableSelect.value : '';
+        const submitOrderType = orderType;
 
-        btn.disabled = true;
+        document.querySelectorAll('.pos-send-btn').forEach(b => { b.disabled = true; });
         btn.style.opacity = '0.5';
 
         const fd = new FormData();
         fd.append('action', 'create_order');
         fd.append('items', JSON.stringify(entries.map(i => ({name:i.name, price:i.price, qty:i.qty}))));
         fd.append('total', total.toFixed(2));
+        fd.append('order_type', submitOrderType);
+        fd.append('payment_method', paymentMethod);
+        fd.append('table_number', tableNumber);
 
         fetch('', { method: 'POST', body: fd })
             .then(r => r.json())
             .then(d => {
-                if (d.ok) {
-                    let msg = `*POS Order – ${REST_NAME}*\n`;
-                    msg += `_____________________\n\n`;
-                    entries.forEach(i => { msg += `${i.qty}x  ${i.name}   ${SYM}${(i.price*i.qty).toFixed(0)}\n`; });
-                    msg += `_____________________\n`;
-                    msg += `*Total: ${SYM}${total.toFixed(0)}*\n`;
-                    window.open(WA_BASE + '?text=' + encodeURIComponent(msg), '_blank');
+                document.querySelectorAll('.pos-send-btn').forEach(b => { b.disabled = false; });
+                if (!d.ok) {
+                    showPosToast(d.error || 'Could not place order');
+                    renderOrder();
+                    return;
                 }
-                Object.keys(cart).forEach(k => delete cart[k]);
+                delete tickets[submitKey];
                 renderOrder();
                 if (mobileDrawer) mobileDrawer.classList.remove('open');
+                document.querySelectorAll('#orders-nav-count, #orders-nav-count-mobile').forEach(el => {
+                    el.textContent = String((parseInt(el.textContent, 10) || 0) + 1);
+                });
+                showPosToast('Order placed', false);
+            })
+            .catch(() => {
+                document.querySelectorAll('.pos-send-btn').forEach(b => { b.disabled = false; });
+                showPosToast('Could not place order');
+                renderOrder();
             });
     });
 
     // ── Clear button ──────────────────────────
     document.addEventListener('click', e => {
         if (!e.target.closest('.pos-clear-btn')) return;
-        Object.keys(cart).forEach(k => delete cart[k]);
+        delete tickets[ticketKey()];
         renderOrder();
     });
 
@@ -401,6 +550,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
     }
 
     // ── Init ──────────────────────────────────
+    syncOrderTypeUI();
+    syncPaymentUI();
     renderOrder();
 })();
 </script>

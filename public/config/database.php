@@ -15,11 +15,11 @@ final class Database
 
     private function __construct()
     {
-        $host = getenv('DB_HOST') ?: 'localhost';
+        $host = getenv('DB_HOST') ?: '127.0.0.1';
         $port = getenv('DB_PORT') ?: '3306';
-        $name = getenv('DB_NAME') ?: 'u514769775_dearmenu';
-        $user = getenv('DB_USER') ?: 'u514769775_dmadmin';
-        $pass = getenv('DB_PASS') ?: 'Dearmenu2026@Secure';
+        $name = getenv('DB_NAME') ?: 'dearmenu';
+        $user = getenv('DB_USER') ?: 'root';
+        $pass = getenv('DB_PASS') ?: '';
 
         $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $host, $port, $name);
 

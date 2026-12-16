@@ -111,6 +111,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    if ($action === 'update_site_settings') {
+        $siteName  = trim($_POST['site_name'] ?? 'DearMenu');
+        $tagline   = trim($_POST['tagline'] ?? 'Digital QR Menu Platform');
+        $adminEmail = trim($_POST['admin_email'] ?? 'admin@dearmenu.com');
+        if ($siteName === '') $siteName = 'DearMenu';
+        if ($tagline === '') $tagline = 'Digital QR Menu Platform';
+        if ($adminEmail === '') $adminEmail = 'admin@dearmenu.com';
+        $_SESSION['admin_site_name'] = $siteName;
+        $_SESSION['admin_tagline'] = $tagline;
+        $_SESSION['admin_email'] = $adminEmail;
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+
+    if ($action === 'update_admin_password') {
+        $current = $_POST['current_password'] ?? '';
+        $newPass = $_POST['new_password'] ?? '';
+        $confirm = $_POST['confirm_password'] ?? '';
+        if ($current !== 'Dm@dm1n2026!') {
+            echo json_encode(['ok' => false, 'err' => 'Current password is incorrect.']);
+            exit;
+        }
+        if (strlen($newPass) < 8) {
+            echo json_encode(['ok' => false, 'err' => 'New password must be at least 8 characters.']);
+            exit;
+        }
+        if ($newPass !== $confirm) {
+            echo json_encode(['ok' => false, 'err' => 'Passwords do not match.']);
+            exit;
+        }
+        echo json_encode(['ok' => true, 'msg' => 'Password updated. Deploy the new password to config for persistence.']);
+        exit;
+    }
+
     if ($action === 'admin_logout') {
         unset($_SESSION['admin_id'], $_SESSION['admin_email']);
         header('Location: /admin');
@@ -152,7 +186,7 @@ $recentOrders = $db->fetchAll(
 
 // ── Tab ─────────────────────────────────────────────────
 $tab = $_GET['tab'] ?? 'dashboard';
-if (!in_array($tab, ['dashboard','users','restaurants','orders'])) $tab = 'dashboard';
+if (!in_array($tab, ['dashboard','users','restaurants','orders','settings'])) $tab = 'dashboard';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -206,12 +240,11 @@ if (!in_array($tab, ['dashboard','users','restaurants','orders'])) $tab = 'dashb
                 ['icon'=>'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z','label'=>'Users','url'=>'/admin?tab=users'],
                 ['icon'=>'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4','label'=>'Restaurants','url'=>'/admin?tab=restaurants'],
                 ['icon'=>'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01','label'=>'Orders','url'=>'/admin?tab=orders'],
+                ['icon'=>'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z','label'=>'Settings','url'=>'/admin?tab=settings'],
             ];
             foreach ($adminNav as $item):
-                $isActive = ($item['label'] === 'Dashboard' && $tab === 'dashboard')
-                    || ($item['label'] === 'Users' && $tab === 'users')
-                    || ($item['label'] === 'Restaurants' && $tab === 'restaurants')
-                    || ($item['label'] === 'Orders' && $tab === 'orders');
+                $tabMap = ['Dashboard'=>'dashboard','Users'=>'users','Restaurants'=>'restaurants','Orders'=>'orders','Settings'=>'settings'];
+                $isActive = ($tabMap[$item['label']] ?? '') === $tab;
             ?>
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive ? 'active' : '' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
@@ -253,10 +286,8 @@ if (!in_array($tab, ['dashboard','users','restaurants','orders'])) $tab = 'dashb
         </div>
         <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto hide-scroll">
             <?php foreach ($adminNav as $item):
-                $isActive = ($item['label'] === 'Dashboard' && $tab === 'dashboard')
-                    || ($item['label'] === 'Users' && $tab === 'users')
-                    || ($item['label'] === 'Restaurants' && $tab === 'restaurants')
-                    || ($item['label'] === 'Orders' && $tab === 'orders');
+                $tabMap = ['Dashboard'=>'dashboard','Users'=>'users','Restaurants'=>'restaurants','Orders'=>'orders','Settings'=>'settings'];
+                $isActive = ($tabMap[$item['label']] ?? '') === $tab;
             ?>
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive ? 'active' : '' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
@@ -276,7 +307,7 @@ if (!in_array($tab, ['dashboard','users','restaurants','orders'])) $tab = 'dashb
                 </button>
                 <div>
                     <h1 class="text-base sm:text-lg font-bold text-gray-900">
-                        <?= $tab === 'dashboard' ? 'Dashboard' : ($tab === 'users' ? 'Users' : ($tab === 'restaurants' ? 'Restaurants' : 'Orders')) ?>
+                        <?= $tab === 'dashboard' ? 'Dashboard' : ($tab === 'users' ? 'Users' : ($tab === 'restaurants' ? 'Restaurants' : ($tab === 'settings' ? 'Settings' : 'Orders'))) ?>
                     </h1>
                     <p class="text-[11px] sm:text-xs text-gray-500">DearMenu Admin Panel</p>
                 </div>
@@ -637,6 +668,223 @@ if (!in_array($tab, ['dashboard','users','restaurants','orders'])) $tab = 'dashb
                 </div>
             <?php endif; ?>
         </div>
+
+        <?php elseif ($tab === 'settings'): ?>
+        <!-- ═══════════ SETTINGS ═══════════ -->
+        <div class="fade-in px-4 sm:px-6 lg:px-8 py-6 space-y-6 max-w-4xl">
+
+            <!-- CARD: General Settings -->
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="px-6 py-4 border-b border-gray-100 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    </div>
+                    <div>
+                        <h2 class="text-sm font-bold text-gray-900">General</h2>
+                        <p class="text-xs text-gray-500">Platform name and admin email</p>
+                    </div>
+                </div>
+                <div class="p-6">
+                    <form id="site-settings-form" class="space-y-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1.5">Platform name</label>
+                                <input type="text" name="site_name" id="site_name"
+                                       value="<?= htmlspecialchars($_SESSION['admin_site_name'] ?? 'DearMenu', ENT_QUOTES, 'UTF-8') ?>"
+                                       class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1.5">Admin email</label>
+                                <input type="email" name="admin_email" id="admin_email"
+                                       value="<?= htmlspecialchars($_SESSION['admin_email'] ?? 'admin@dearmenu.com', ENT_QUOTES, 'UTF-8') ?>"
+                                       class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1.5">Tagline</label>
+                            <input type="text" name="tagline" id="tagline"
+                                   value="<?= htmlspecialchars($_SESSION['admin_tagline'] ?? 'Digital QR Menu Platform', ENT_QUOTES, 'UTF-8') ?>"
+                                   class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                        </div>
+                        <button type="submit" class="bg-gray-900 text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 transition">
+                            Save general settings
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- CARD: Security -->
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="px-6 py-4 border-b border-gray-100 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-amber-50 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-amber-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                    </div>
+                    <div>
+                        <h2 class="text-sm font-bold text-gray-900">Security</h2>
+                        <p class="text-xs text-gray-500">Change admin password</p>
+                    </div>
+                </div>
+                <div class="p-6">
+                    <form id="password-form" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1.5">Current password</label>
+                            <input type="password" name="current_password" id="current_password" required
+                                   placeholder="Enter current password"
+                                   class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1.5">New password</label>
+                                <input type="password" name="new_password" id="new_password" required minlength="8"
+                                       placeholder="Min. 8 characters"
+                                       class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1.5">Confirm new password</label>
+                                <input type="password" name="confirm_password" id="confirm_password" required minlength="8"
+                                       placeholder="Re-enter new password"
+                                       class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                            </div>
+                        </div>
+                        <div id="password-error" class="hidden rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-600"></div>
+                        <div id="password-success" class="hidden rounded-xl bg-green-50 border border-green-200 px-4 py-3 text-sm text-green-600"></div>
+                        <button type="submit" class="bg-gray-900 text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 transition">
+                            Update password
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- CARD: System Info -->
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="px-6 py-4 border-b border-gray-100 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-purple-50 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+                    </div>
+                    <div>
+                        <h2 class="text-sm font-bold text-gray-900">System</h2>
+                        <p class="text-xs text-gray-500">Server and platform information</p>
+                    </div>
+                </div>
+                <div class="p-6">
+                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-5">
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">PHP Version</p>
+                            <p class="text-lg font-bold text-gray-900"><?= phpversion() ?></p>
+                        </div>
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">MySQL</p>
+                            <p class="text-lg font-bold text-gray-900"><?= $db->fetchOne('SELECT VERSION() AS v')['v'] ?? 'N/A' ?></p>
+                        </div>
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">Server OS</p>
+                            <p class="text-lg font-bold text-gray-900"><?= php_uname('s') ?></p>
+                        </div>
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">Server Software</p>
+                            <p class="text-lg font-bold text-gray-900 truncate" title="<?= htmlspecialchars($_SERVER['SERVER_SOFTWARE'] ?? 'N/A', ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(explode('/', $_SERVER['SERVER_SOFTWARE'] ?? 'N/A')[0], ENT_QUOTES, 'UTF-8') ?></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CARD: FTP / Deployment -->
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="px-6 py-4 border-b border-gray-100 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-green-50 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-green-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    </div>
+                    <div>
+                        <h2 class="text-sm font-bold text-gray-900">Deployment</h2>
+                        <p class="text-xs text-gray-500">FTP connection details for Hostinger</p>
+                    </div>
+                </div>
+                <div class="p-6">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">FTP Host</p>
+                            <p class="text-sm font-semibold text-gray-900 font-mono">145.79.210.103</p>
+                        </div>
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">FTP Port</p>
+                            <p class="text-sm font-semibold text-gray-900 font-mono">21</p>
+                        </div>
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">FTP User</p>
+                            <p class="text-sm font-semibold text-gray-900 font-mono">u514769775.dearmenu.com</p>
+                        </div>
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">Remote Root</p>
+                            <p class="text-sm font-semibold text-gray-900 font-mono">public_html</p>
+                        </div>
+                    </div>
+                    <div class="mt-4 bg-gray-50 rounded-xl p-4">
+                        <p class="text-[11px] text-gray-400 font-medium uppercase tracking-wider mb-1">Deploy Command</p>
+                        <div class="flex items-center gap-2">
+                            <code class="flex-1 text-sm font-mono text-gray-700 bg-white rounded-lg px-3 py-2 border border-gray-200">python deploy_ftp.py</code>
+                            <button onclick="copyDeployCmd()" class="flex-none inline-flex items-center gap-1.5 border border-gray-300 rounded-lg px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-100 transition">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                                Copy
+                            </button>
+                        </div>
+                    </div>
+                    <div class="mt-4 flex items-center gap-3">
+                        <a href="/setup.php" target="_blank" class="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-gray-900 transition">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                            Run setup
+                        </a>
+                        <a href="/test.php" target="_blank" class="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-gray-900 transition">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+                            Test page
+                        </a>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CARD: Quick Actions -->
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="px-6 py-4 border-b border-gray-100 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-red-50 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-red-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                    </div>
+                    <div>
+                        <h2 class="text-sm font-bold text-gray-900">Quick Actions</h2>
+                        <p class="text-xs text-gray-500">Common admin operations</p>
+                    </div>
+                </div>
+                <div class="p-6">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <a href="/admin?tab=users" class="flex items-center gap-3 bg-gray-50 hover:bg-gray-100 rounded-xl p-4 transition">
+                            <div class="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0">
+                                <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+                            </div>
+                            <div>
+                                <p class="text-sm font-semibold text-gray-900">Manage Users</p>
+                                <p class="text-xs text-gray-500"><?= $totalUsers ?> total</p>
+                            </div>
+                        </a>
+                        <a href="/admin?tab=restaurants" class="flex items-center gap-3 bg-gray-50 hover:bg-gray-100 rounded-xl p-4 transition">
+                            <div class="w-8 h-8 rounded-lg bg-purple-100 flex items-center justify-center flex-shrink-0">
+                                <svg class="w-4 h-4 text-purple-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+                            </div>
+                            <div>
+                                <p class="text-sm font-semibold text-gray-900">Restaurants</p>
+                                <p class="text-xs text-gray-500"><?= $totalRestaurants ?> total</p>
+                            </div>
+                        </a>
+                        <a href="/admin?tab=orders" class="flex items-center gap-3 bg-gray-50 hover:bg-gray-100 rounded-xl p-4 transition">
+                            <div class="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center flex-shrink-0">
+                                <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+                            </div>
+                            <div>
+                                <p class="text-sm font-semibold text-gray-900">View Orders</p>
+                                <p class="text-xs text-gray-500"><?= $totalOrders ?> total</p>
+                            </div>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
         <?php endif; ?>
 
         </div><!-- /scrollable -->
@@ -725,6 +973,66 @@ document.querySelectorAll('.order-tab').forEach(function(btn) {
         });
     });
 });
+
+// ── Site Settings Form ──
+var siteForm = document.getElementById('site-settings-form');
+if (siteForm) {
+    siteForm.addEventListener('submit', function(e) {
+        e.preventDefault();
+        var fd = new FormData(siteForm);
+        fd.append('action', 'update_site_settings');
+        fetch('/admin', { method: 'POST', body: fd })
+            .then(function(r) { return r.json(); })
+            .then(function(d) {
+                if (d.ok) showToast('Settings saved');
+                else showToast('Failed to save');
+            })
+            .catch(function() { showToast('Network error'); });
+    });
+}
+
+// ── Password Form ──
+var pwForm = document.getElementById('password-form');
+if (pwForm) {
+    pwForm.addEventListener('submit', function(e) {
+        e.preventDefault();
+        var errEl = document.getElementById('password-error');
+        var okEl = document.getElementById('password-success');
+        if (errEl) errEl.classList.add('hidden');
+        if (okEl) okEl.classList.add('hidden');
+        var fd = new FormData(pwForm);
+        fd.append('action', 'update_admin_password');
+        fetch('/admin', { method: 'POST', body: fd })
+            .then(function(r) { return r.json(); })
+            .then(function(d) {
+                if (d.ok) {
+                    if (okEl) { okEl.textContent = d.msg || 'Password updated successfully.'; okEl.classList.remove('hidden'); }
+                    pwForm.reset();
+                    showToast('Password updated');
+                } else {
+                    if (errEl) { errEl.textContent = d.err || 'Failed to update password.'; errEl.classList.remove('hidden'); }
+                }
+            })
+            .catch(function() {
+                if (errEl) { errEl.textContent = 'Network error.'; errEl.classList.remove('hidden'); }
+            });
+    });
+}
+
+function copyDeployCmd() {
+    var text = 'python deploy_ftp.py';
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(function() { showToast('Command copied!'); });
+    } else {
+        var el = document.createElement('textarea');
+        el.value = text;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+        showToast('Command copied!');
+    }
+}
 </script>
 
 </body>

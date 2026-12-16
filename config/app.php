@@ -37,8 +37,8 @@ return [
 
     // ── Auth ─────────────────────────────────────────
     'google' => [
-        'client_id'     => getenv('GOOGLE_CLIENT_ID') ?: '827836148116-43rn46jm63a4iemretck72t72uo4063a.apps.googleusercontent.com',
-        'client_secret' => getenv('GOOGLE_CLIENT_SECRET') ?: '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',
+        'client_id'     => getenv('GOOGLE_CLIENT_ID') ?: '',
+        'client_secret' => getenv('GOOGLE_CLIENT_SECRET') ?: '',
         'redirect_uri'  => getenv('GOOGLE_REDIRECT_URI') ?: 'https://dearmenu.com/auth/google/callback',
     ],
 

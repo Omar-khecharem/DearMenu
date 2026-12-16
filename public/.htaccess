@@ -33,7 +33,7 @@ RewriteCond %{REQUEST_FILENAME}.php -f
 RewriteRule ^(.+)$ $1.php [L]
 
 # ── Admin/auth routes -> index.php ──────────────────────────
-RewriteCond %{REQUEST_URI} ^/(login|logout|register|register/step2|dashboard|live-preview|settings|qr-codes|menu-builder|menu_builder|pos|orders|admin)(/|$)
+RewriteCond %{REQUEST_URI} ^/(login|logout|register|register/step2|dashboard|live-preview|settings|qr-codes|menu-builder|menu_builder|pos|orders|admin|api/menu)(/|$)
 RewriteRule ^ /index.php [L,QSA]
 
 # ── Google OAuth callback -> auth/google/callback.php ────
@@ -151,6 +151,7 @@ RewriteRule ^$ /index.php [L]
     RewriteRule ^router\.php - [F,L]
     RewriteRule ^schema\.sql - [F,L]
     RewriteRule ^update\.sql - [F,L]
+    RewriteRule ^migrations(/|$) - [F,L]
 </IfModule>
 
 # ═══════════════════════════════════════════════════════════════

@@ -7,6 +7,8 @@
 
 session_start();
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/locales.php';
+require_once __DIR__ . '/config/default_menu.php';
 
 if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
 
@@ -22,7 +24,13 @@ $restaurant = $db->fetchOne('SELECT * FROM restaurants WHERE user_id = :uid LIMI
 if (!$restaurant) { header('Location: /register'); exit; }
 
 $rid = (int)$restaurant['id'];
-$sym = $restaurant['currency_symbol'] ?? '₹';
+try {
+    dm_seed_default_menu_if_empty($db, $rid);
+} catch (\Throwable $e) {
+    error_log('Default menu seed failed: ' . $e->getMessage());
+}
+$sym = dm_restaurant_currency_symbol($restaurant);
+$symPrefix = dm_currency_prefix($sym);
 
 $themeMap = [
     'forest'=>'#046A38','terracotta'=>'#C85A32','charcoal'=>'#2B2B2B',
@@ -223,6 +231,7 @@ foreach ($items as $item) { $grouped[(int)$item['category_id']][] = $item; }
 
 $totalItems  = count($items);
 $totalCats   = count($categories);
+$ordersCount = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM orders WHERE restaurant_id = :rid', ['rid' => $rid])['cnt'] ?? 0);
 
 $promo = null;
 if (!empty($restaurant['promo_active']) && !empty($restaurant['promo_text'])) {
@@ -337,7 +346,9 @@ $navItems = [
             <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
                 <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                 <?= $item['label'] ?>
-                <?php if ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
+                <?php if ($item['label'] === 'Orders'): ?>
+                    <span id="orders-nav-count" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                <?php elseif ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
             </a>
         <?php endforeach; ?>
     </nav>
@@ -370,6 +381,9 @@ $navItems = [
             <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
                 <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                 <?= $item['label'] ?>
+                <?php if ($item['label'] === 'Orders'): ?>
+                    <span id="orders-nav-count-mobile" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                <?php endif; ?>
             </a>
         <?php endforeach; ?>
     </nav>
@@ -477,7 +491,7 @@ $navItems = [
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2 sm:gap-3 flex-none">
-                                        <span class="text-xs sm:text-sm font-bold whitespace-nowrap" style="color:<?= $themeHex ?>" id="item-price-<?= $item['id'] ?>"><?= $sym ?><?= number_format((float)$item['price'], 0) ?></span>
+                                        <span class="text-xs sm:text-sm font-bold whitespace-nowrap" style="color:<?= $themeHex ?>" id="item-price-<?= $item['id'] ?>"><?= htmlspecialchars(dm_money($item['price'], $restaurant), ENT_QUOTES, 'UTF-8') ?></span>
                                         <button onclick="toggleAvail(<?= $item['id'] ?>,this)" class="w-8 h-[18px] sm:w-9 sm:h-5 rounded-full transition <?= $item['is_available'] ? 'bg-green-500' : 'bg-gray-300' ?>" title="<?= $item['is_available'] ? 'Available' : 'Unavailable' ?>">
                                             <span class="block w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white shadow-sm transition" style="transform:translateX(<?= $item['is_available'] ? '14px' : '2px' ?>)"></span>
                                         </button>
@@ -811,7 +825,7 @@ $navItems = [
 
 <script>
 const THEME = <?= json_encode($themeHex) ?>;
-const SYM   = <?= json_encode($sym) ?>;
+const SYM   = <?= json_encode($symPrefix) ?>;
 const CSRF_TOKEN = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;
 const REST_NAME = <?= json_encode($restaurant['name']) ?>;
 const PLACE_LABEL = <?= json_encode($placeLabel) ?>;

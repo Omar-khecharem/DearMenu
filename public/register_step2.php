@@ -1,13 +1,17 @@
 <?php declare(strict_types=1);
 
 /**
- * DearMenu – Register Step 2 of 2: Set up your menu style
+ * DearMenu – Register Step 3 of 3: Set up your menu style
  * PHP 8.2 + Tailwind CSS 3.x
  */
 
-session_start();
+require_once __DIR__ . '/config/auth.php';
+require_once __DIR__ . '/config/locales.php';
+require_once __DIR__ . '/config/default_menu.php';
+auth_session_start();
+auth_csrf_token();
 
-if (empty($_SESSION['step1'])) {
+if (empty($_SESSION['step1']) || empty($_SESSION['step1']['email']) || empty($_SESSION['register_email'])) {
     header('Location: /register');
     exit;
 }
@@ -21,8 +25,10 @@ $values = [
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfOk = auth_csrf_verify($_POST['_token'] ?? null);
+
     foreach ($values as $k => $v) {
-        $values[$k] = trim($_POST[$k] ?? $v);
+        $values[$k] = trim((string)($_POST[$k] ?? $v));
     }
     $values['combine_menus'] = isset($_POST['combine_menus']) ? '1' : '0';
 
@@ -30,114 +36,182 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $allowed_menu   = ['pure_veg','non_veg','both'];
     $allowed_colors = ['forest','terracotta','charcoal','wine','ocean','amber'];
 
-    if (!in_array($values['place_type'], $allowed_place, true)) {
-        $errors[] = 'Invalid place type.';
-    }
-    if (!in_array($values['menu_preference'], $allowed_menu, true)) {
-        $errors[] = 'Invalid menu preference.';
-    }
-    if (!in_array($values['theme_color'], $allowed_colors, true)) {
-        $errors[] = 'Invalid theme color.';
+    if (!$csrfOk) {
+        $errors[] = 'Invalid security token. Please try again.';
+    } else {
+        if (!in_array($values['place_type'], $allowed_place, true)) {
+            $errors[] = 'Invalid place type.';
+        }
+        if (!in_array($values['menu_preference'], $allowed_menu, true)) {
+            $errors[] = 'Invalid menu preference.';
+        }
+        if (!in_array($values['theme_color'], $allowed_colors, true)) {
+            $errors[] = 'Invalid theme color.';
+        }
     }
 
     if (empty($errors)) {
-        $_SESSION['step2'] = $values;
         $step1 = $_SESSION['step1'];
+        $email = auth_normalize_email((string)$step1['email']);
+        $existingUserId = (int)($step1['existing_user_id'] ?? 0);
+        $passwordHash = (string)($step1['password_hash'] ?? '');
 
-        require_once __DIR__ . '/config/database.php';
+        if (!auth_valid_email($email)) {
+            $errors[] = 'Your registration session expired. Please start again.';
+        } else {
+            require_once __DIR__ . '/config/database.php';
 
-        try {
-            $db = Database::getInstance();
-
-            // ── Check if email already exists ──
-            $email = $step1['email'] ?? ('user_' . bin2hex(random_bytes(4)) . '@dearmenu.local');
-            $existing = $db->fetchOne('SELECT id FROM users WHERE email = :e', ['e' => $email]);
-            if ($existing) {
-                $errors[] = 'This email is already registered. Please log in with your existing account or use a different email address.';
-            } else {
-
-                // ── Create user ──
-                $password = $step1['password'] ?? bin2hex(random_bytes(16));
-                $hash  = password_hash($password, PASSWORD_BCRYPT);
-
-                $db->query(
-                    'INSERT INTO users (email, password_hash, created_at) VALUES (:e, :p, NOW())',
-                    ['e' => $email, 'p' => $hash]
-                );
-                $userId = $db->lastInsertId();
+            try {
+                $db = Database::getInstance();
 
                 // ── Generate slug: shop-name + city (place name) ──
-                $slug = mb_strtolower(trim($step1['restaurant_name'] ?? 'my-restaurant'), 'UTF-8');
-                $slug = preg_replace('/[^a-z0-9]+/', '-', $slug);
-                $slug = trim($slug, '-');
+                $slug = mb_strtolower(trim((string)($step1['restaurant_name'] ?? 'my-restaurant')), 'UTF-8');
+                $slug = preg_replace('/[^a-z0-9]+/', '-', (string)$slug);
+                $slug = trim((string)$slug, '-');
 
-                // Extract city from address (last comma-separated part)
-                $addrParts = array_map('trim', explode(',', $step1['address'] ?? ''));
+                $addrParts = array_map('trim', explode(',', (string)($step1['address'] ?? '')));
                 $placeSlug = '';
                 $addrFiltered = array_filter($addrParts, fn($p) => $p !== '');
                 if (count($addrFiltered) >= 2) {
-                    $placeSlug = mb_strtolower(end($addrFiltered), 'UTF-8');
+                    $placeSlug = mb_strtolower((string)end($addrFiltered), 'UTF-8');
                     $placeSlug = preg_replace('/[^a-z0-9]+/', '-', $placeSlug);
-                    $placeSlug = trim($placeSlug, '-');
+                    $placeSlug = trim((string)$placeSlug, '-');
                 }
                 if ($placeSlug !== '' && $placeSlug !== $slug) {
                     $slug = $slug . '-' . $placeSlug;
                 }
-                if ($slug === '') $slug = 'restaurant-' . bin2hex(random_bytes(4));
+                if ($slug === '') {
+                    $slug = 'restaurant-' . bin2hex(random_bytes(4));
+                }
 
-                // Ensure unique slug
                 $orig = $slug;
                 $c = 1;
                 while ($db->fetchOne('SELECT id FROM restaurants WHERE slug = :s', ['s' => $slug])) {
                     $slug = $orig . '-' . $c++;
                 }
 
-                // ── Currency mapping ──
-                $currencies = [
-                    'INR' => ['INR', '₹'], 'USD' => ['USD', '$'], 'GBP' => ['GBP', '£'],
-                    'EUR' => ['EUR', '€'], 'AED' => ['AED', 'د.إ'], 'CAD' => ['CAD', 'C$'],
-                    'AUD' => ['AUD', 'A$'], 'SGD' => ['SGD', 'S$'], 'JPY' => ['JPY', '¥'],
-                ];
-                $cur = $currencies[$step1['currency'] ?? 'INR'] ?? ['INR', '₹'];
+                $cur = dm_currency_pair((string)($step1['currency'] ?? 'INR'));
+                $region = trim((string)($step1['region'] ?? ''));
+                $region = $region !== '' ? $region : null;
+                $language = dm_normalize_language((string)($step1['language'] ?? 'en'));
 
-                // ── Create restaurant ──
-                $db->query(
-                    'INSERT INTO restaurants
-                     (user_id, name, slug, address, country, currency_code, currency_symbol,
-                      language, order_channel, phone_number, place_type, menu_preference,
-                      theme_color, promo_active, created_at)
-                     VALUES
-                     (:uid, :name, :slug, :addr, :country, :cc, :cs,
-                      :lang, :oc, :phone, :pt, :mp, :tc, 1, NOW())',
-                    [
-                        'uid'    => $userId,
-                        'name'   => $step1['restaurant_name'] ?? 'My Restaurant',
-                        'slug'   => $slug,
-                        'addr'   => $step1['address'] ?? '',
-                        'country'=> $step1['country'] ?? 'India',
-                        'cc'     => $cur[0],
-                        'cs'     => $cur[1],
-                        'lang'   => $step1['language'] ?? 'en',
-                        'oc'     => $step1['order_channel'] ?? 'whatsapp',
-                        'phone'  => $step1['phone_number'] ?? '',
-                        'pt'     => $values['place_type'],
-                        'mp'     => $values['menu_preference'],
-                        'tc'     => $values['theme_color'],
-                    ]
-                );
+                $db->beginTransaction();
 
-                // ── Set session and go to dashboard ──
-                $_SESSION['user_id']    = (int)$userId;
-                $_SESSION['user_email'] = $email;
-                unset($_SESSION['step1'], $_SESSION['step2']);
+                $userId = 0;
+                $loginEmail = $email;
 
-                header('Location: /live-preview');
-                exit;
+                if ($existingUserId > 0) {
+                    $user = $db->fetchOne(
+                        'SELECT id, email FROM users WHERE id = :id LIMIT 1 FOR UPDATE',
+                        ['id' => $existingUserId]
+                    );
+
+                    if (!$user) {
+                        $db->rollBack();
+                        $errors[] = 'Your account could not be found. Please start again.';
+                    } else {
+                        $existingRestaurant = $db->fetchOne(
+                            'SELECT id FROM restaurants WHERE user_id = :uid LIMIT 1',
+                            ['uid' => $existingUserId]
+                        );
+
+                        if ($existingRestaurant) {
+                            $db->rollBack();
+                            $loginEmail = (string)$user['email'];
+                            if (empty($_SESSION['user_id'])) {
+                                auth_login_user(['id' => (int)$user['id'], 'email' => $loginEmail]);
+                            }
+                            unset(
+                                $_SESSION['register_email'],
+                                $_SESSION['register_user_id'],
+                                $_SESSION['register_via_google'],
+                                $_SESSION['step1'],
+                                $_SESSION['step2']
+                            );
+                            header('Location: /live-preview');
+                            exit;
+                        }
+
+                        $userId = (int)$user['id'];
+                        $loginEmail = (string)$user['email'];
+                    }
+                } else {
+                    $duplicate = $db->fetchOne(
+                        'SELECT id FROM users WHERE email = :e LIMIT 1 FOR UPDATE',
+                        ['e' => $email]
+                    );
+
+                    if ($duplicate) {
+                        $db->rollBack();
+                        $errors[] = 'This email is already registered. Please log in with your existing account or use a different email address.';
+                    } else {
+                        $storedHash = $passwordHash !== ''
+                            ? $passwordHash
+                            : password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT);
+                        $db->query(
+                            'INSERT INTO users (email, password_hash, created_at) VALUES (:e, :p, NOW())',
+                            ['e' => $email, 'p' => $storedHash]
+                        );
+                        $userId = (int)$db->lastInsertId();
+                    }
+                }
+
+                if ($userId > 0) {
+                    $db->query(
+                        'INSERT INTO restaurants
+                         (user_id, name, slug, address, country, region, currency_code, currency_symbol,
+                          language, order_channel, phone_number, place_type, menu_preference,
+                          theme_color, promo_active, created_at)
+                         VALUES
+                         (:uid, :name, :slug, :addr, :country, :region, :cc, :cs,
+                          :lang, :oc, :phone, :pt, :mp, :tc, 1, NOW())',
+                        [
+                            'uid'    => $userId,
+                            'name'   => $step1['restaurant_name'] ?? 'My Restaurant',
+                            'slug'   => $slug,
+                            'addr'   => $step1['address'] ?? '',
+                            'country'=> $step1['country'] ?? 'India',
+                            'region' => $region,
+                            'cc'     => $cur[0],
+                            'cs'     => $cur[1],
+                            'lang'   => $language,
+                            'oc'     => $step1['order_channel'] ?? 'whatsapp',
+                            'phone'  => $step1['phone_number'] ?? '',
+                            'pt'     => $values['place_type'],
+                            'mp'     => $values['menu_preference'],
+                            'tc'     => $values['theme_color'],
+                        ]
+                    );
+
+                    $newRestaurantId = (int)$db->lastInsertId();
+                    dm_seed_default_menu_if_empty($db, $newRestaurantId);
+
+                    $_SESSION['step2'] = $values;
+                    $db->commit();
+
+                    auth_login_user(['id' => $userId, 'email' => $loginEmail]);
+                    unset(
+                        $_SESSION['register_email'],
+                        $_SESSION['register_user_id'],
+                        $_SESSION['register_via_google'],
+                        $_SESSION['step1'],
+                        $_SESSION['step2']
+                    );
+
+                    header('Location: /live-preview');
+                    exit;
+                }
+            } catch (\Throwable $e) {
+                if (isset($db) && $db->getPdo()->inTransaction()) {
+                    $db->rollBack();
+                }
+                if ($e instanceof \PDOException && (string)$e->getCode() === '23000') {
+                    $errors[] = 'This email is already registered. Please log in with your existing account or use a different email address.';
+                } else {
+                    error_log('Registration error: ' . $e->getMessage());
+                    $errors[] = 'Something went wrong. Please try again.';
+                }
             }
-
-        } catch (\Throwable $e) {
-            error_log('Registration error: ' . $e->getMessage());
-            $errors[] = 'Something went wrong. Please try again.';
         }
     }
 }
@@ -159,6 +233,11 @@ $step1 = $_SESSION['step1'] ?? [];
         .place-card.selected  { border-color: #111827 !important; border-width: 2px; background: #F9FAFB; }
         .color-card.selected  { border-color: #111827 !important; border-width: 2px; background: #F9FAFB; }
         .pref-btn.selected    { border-color: #111827 !important; background: #F9FAFB; }
+        @keyframes dm-loader-slide {
+            0%   { transform: translateX(-120%); }
+            100% { transform: translateX(260%); }
+        }
+        .dm-loader-bar { animation: dm-loader-slide 1.4s ease-in-out infinite; }
     </style>
 </head>
 <body class="min-h-screen bg-[#F9FAFB]">
@@ -167,8 +246,8 @@ $step1 = $_SESSION['step1'] ?? [];
     <div class="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-gray-100">
         <div class="max-w-lg mx-auto px-5 pt-5 pb-3">
             <div class="flex items-center justify-between mb-2">
-                <p class="text-xs font-semibold text-gray-900">Step 2 of 2</p>
-                <a href="/register" class="text-xs text-gray-400 hover:text-gray-600 transition flex items-center gap-1">
+                <p class="text-xs font-semibold text-gray-900">Step 3 of 3</p>
+                <a href="/register/details" class="text-xs text-gray-400 hover:text-gray-600 transition flex items-center gap-1">
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5"/></svg>
                     Back
                 </a>
@@ -181,6 +260,7 @@ $step1 = $_SESSION['step1'] ?? [];
 
     <!-- ── Form ───────────────────────────────────── -->
     <form method="POST" action="" class="max-w-lg mx-auto px-5 pb-32">
+        <input type="hidden" name="_token" value="<?= htmlspecialchars(auth_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
 
         <!-- Errors -->
         <?php if ($errors): ?>
@@ -371,7 +451,7 @@ $step1 = $_SESSION['step1'] ?? [];
         <!-- ── Submit (fixed at bottom) ────────────── -->
         <div class="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-100">
             <div class="max-w-lg mx-auto px-5 py-4 flex gap-3">
-                <a href="/register"
+                <a href="/register/details"
                    class="flex-none rounded-xl border border-gray-300 px-5 py-3 text-sm font-medium
                           text-gray-700 hover:bg-gray-50 active:scale-[0.98] transition-all">
                     Back
@@ -385,9 +465,57 @@ $step1 = $_SESSION['step1'] ?? [];
         </div>
     </form>
 
+    <div id="building-loader" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#F9FAFB]/90 backdrop-blur-sm px-5" role="status" aria-live="polite" aria-hidden="true">
+        <div class="w-full max-w-sm rounded-2xl bg-white border border-gray-100 shadow-xl shadow-gray-900/5 px-7 py-9 text-center">
+            <div class="relative mx-auto h-14 w-14">
+                <div class="absolute inset-0 rounded-full border-4 border-gray-100"></div>
+                <div class="absolute inset-0 rounded-full border-4 border-transparent border-t-[#111827] animate-spin"></div>
+                <div class="absolute inset-0 flex items-center justify-center">
+                    <svg class="w-5 h-5 text-gray-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 002-2V2M7 2v20M21 15V2a5 5 0 00-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/>
+                    </svg>
+                </div>
+            </div>
+            <h2 class="mt-5 text-lg font-bold text-gray-900">Building your menu</h2>
+            <p class="mt-1 text-sm text-gray-500">Almost ready…</p>
+            <div class="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
+                <div class="dm-loader-bar h-full w-1/2 rounded-full bg-gray-900"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- ── Interactive JS ─────────────────────────── -->
     <script>
     document.addEventListener('DOMContentLoaded', () => {
+
+        const buildForm = document.querySelector('form[method="POST"]');
+        const buildingLoader = document.getElementById('building-loader');
+        if (buildForm && buildingLoader) {
+            buildForm.addEventListener('submit', () => {
+                if (!buildForm.checkValidity()) return;
+                buildingLoader.classList.remove('hidden');
+                buildingLoader.classList.add('flex');
+                buildingLoader.setAttribute('aria-hidden', 'false');
+                document.body.classList.add('overflow-hidden');
+                const submitBtn = buildForm.querySelector('button[type="submit"]');
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.classList.add('opacity-75', 'cursor-wait');
+                }
+            });
+        }
+        window.addEventListener('pageshow', () => {
+            if (!buildingLoader) return;
+            buildingLoader.classList.add('hidden');
+            buildingLoader.classList.remove('flex');
+            buildingLoader.setAttribute('aria-hidden', 'true');
+            document.body.classList.remove('overflow-hidden');
+            const submitBtn = buildForm ? buildForm.querySelector('button[type="submit"]') : null;
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.classList.remove('opacity-75', 'cursor-wait');
+            }
+        });
 
         /* ── Place type cards ────────────────────── */
         const placeInput  = document.getElementById('place_type');

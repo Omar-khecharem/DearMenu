@@ -1,64 +1,186 @@
 <?php declare(strict_types=1);
 
 /**
- * DearMenu – Register Step 1 of 2
+ * DearMenu – Registration Step 2 of 3: Place details
  * PHP 8.2 + Tailwind CSS 3.x
  */
 
-session_start();
+require_once __DIR__ . '/config/auth.php';
+require_once __DIR__ . '/config/locales.php';
+auth_session_start();
+auth_csrf_token();
 
-// Generate CSRF token if not present
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+$sessionEmail = isset($_SESSION['register_email']) ? auth_normalize_email((string)$_SESSION['register_email']) : '';
+if (!auth_valid_email($sessionEmail)) {
+    header('Location: /register');
+    exit;
+}
+
+$email = $sessionEmail;
+$viaGoogle = !empty($_SESSION['register_via_google']);
+$existingUserId = isset($_SESSION['register_user_id']) ? (int)$_SESSION['register_user_id'] : 0;
+
+if ($viaGoogle && $existingUserId <= 0) {
+    unset($_SESSION['register_email'], $_SESSION['register_via_google']);
+    header('Location: /register');
+    exit;
+}
+
+// Existing account onboarding (Google or a logged-in user without a restaurant):
+// make sure the account exists and does not already have a restaurant.
+if ($existingUserId > 0) {
+    try {
+        require_once __DIR__ . '/config/database.php';
+        $db = Database::getInstance();
+
+        $user = $db->fetchOne(
+            'SELECT id, email, google_id FROM users WHERE id = :id LIMIT 1',
+            ['id' => $existingUserId]
+        );
+
+        if (!$user) {
+            unset(
+                $_SESSION['register_email'],
+                $_SESSION['register_user_id'],
+                $_SESSION['register_via_google'],
+                $_SESSION['step1'],
+                $_SESSION['step2']
+            );
+            header('Location: /register');
+            exit;
+        }
+
+        $email = auth_normalize_email((string)$user['email']);
+        $_SESSION['register_email'] = $email;
+        $viaGoogle = !empty($user['google_id']);
+        $_SESSION['register_via_google'] = $viaGoogle ? 1 : 0;
+
+        $restaurant = $db->fetchOne(
+            'SELECT id FROM restaurants WHERE user_id = :uid LIMIT 1',
+            ['uid' => $existingUserId]
+        );
+
+        if ($restaurant) {
+            if (empty($_SESSION['user_id'])) {
+                auth_login_user(['id' => (int)$user['id'], 'email' => $email]);
+            }
+            unset(
+                $_SESSION['register_email'],
+                $_SESSION['register_user_id'],
+                $_SESSION['register_via_google'],
+                $_SESSION['step1'],
+                $_SESSION['step2']
+            );
+            header('Location: /live-preview');
+            exit;
+        }
+    } catch (\Throwable $e) {
+        error_log('Registration onboarding check error: ' . $e->getMessage());
+    }
 }
 
 $errors = [];
 $values = [
-    'email'           => '',
-    'password'        => '',
     'restaurant_name' => '',
     'address'         => '',
+    'destination'     => 'india',
     'country'         => 'India',
+    'region'          => '',
     'currency'        => 'INR',
     'language'        => 'en',
     'order_channel'   => 'whatsapp',
     'phone_number'    => '',
 ];
 
+$destinations = dm_destinations();
+$currencies = dm_currencies();
+$languages = dm_languages();
+$channels = ['whatsapp', 'telegram'];
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    foreach ($values as $k => $v) {
-        $values[$k] = trim($_POST[$k] ?? $v);
-    }
+    if (!auth_csrf_verify($_POST['_token'] ?? null)) {
+        $errors[] = 'Invalid security token. Please try again.';
+    } else {
+        foreach ($values as $k => $v) {
+            $values[$k] = trim((string)($_POST[$k] ?? $v));
+        }
 
-    if ($values['restaurant_name'] === '') {
-        $errors[] = 'Restaurant name is required.';
-    }
-    if ($values['address'] === '') {
-        $errors[] = 'Address is required.';
-    }
-    if ($values['phone_number'] === '') {
-        $errors[] = 'Phone number is required.';
-    }
-    if ($values['email'] === '' || !filter_var($values['email'], FILTER_VALIDATE_EMAIL)) {
-        $errors[] = 'A valid email address is required.';
-    }
-    if (strlen($values['password']) < 8) {
-        $errors[] = 'Password must be at least 8 characters.';
-    }
+        if ($values['restaurant_name'] === '') {
+            $errors[] = 'Restaurant name is required.';
+        }
+        if ($values['address'] === '') {
+            $errors[] = 'Address is required.';
+        }
+        if ($values['phone_number'] === '') {
+            $errors[] = 'Phone number is required.';
+        }
 
-    if (empty($errors)) {
-        $_SESSION['step1'] = $values;
-        header('Location: /register/step2');
-        exit;
+        $destKey = trim((string)($_POST['destination'] ?? ''));
+        $postedCountry = trim((string)($_POST['country'] ?? ''));
+        $postedRegion = trim((string)($_POST['region'] ?? ''));
+        $resolvedDestination = null;
+        if ($destKey !== '') {
+            $resolvedDestination = dm_destination($destKey);
+            if ($resolvedDestination === null) {
+                $errors[] = 'Please select a valid country or destination.';
+            }
+        } elseif ($postedCountry !== '') {
+            $resolvedDestination = dm_destination_from_country_region($postedCountry, $postedRegion);
+            if ($resolvedDestination === null) {
+                $errors[] = 'Please select a valid country or destination.';
+            }
+        } else {
+            $errors[] = 'Please select a valid country or destination.';
+        }
+        if ($resolvedDestination !== null) {
+            $values['destination'] = $resolvedDestination['key'];
+            $values['country'] = $resolvedDestination['country'];
+            $values['region'] = (string)($resolvedDestination['region'] ?? '');
+            if (!isset($_POST['currency']) || trim((string)$_POST['currency']) === '') {
+                $values['currency'] = $resolvedDestination['currency'];
+            }
+        }
+
+        if (!array_key_exists($values['currency'], $currencies)) {
+            $errors[] = 'Please select a valid currency.';
+        }
+        if (!array_key_exists($values['language'], $languages)) {
+            $errors[] = 'Please select a valid language.';
+        }
+        if (!in_array($values['order_channel'], $channels, true)) {
+            $errors[] = 'Please select a valid order channel.';
+        }
+
+        if (empty($errors)) {
+            $step1 = $values;
+            $step1['email'] = $email;
+            if ($existingUserId > 0) {
+                $step1['existing_user_id'] = $existingUserId;
+                $step1['via_google'] = $viaGoogle ? 1 : 0;
+            }
+
+            $_SESSION['step1'] = $step1;
+            header('Location: /register/step2');
+            exit;
+        }
+    }
+} else {
+    $prev = $_SESSION['step1'] ?? null;
+    if (is_array($prev)) {
+        foreach ($values as $k => $v) {
+            if (isset($prev[$k]) && is_string($prev[$k])) {
+                $values[$k] = $prev[$k];
+            }
+        }
     }
 }
 
-$prev = $_SESSION['step1'] ?? null;
-if ($prev) {
-    foreach ($values as $k => $v) {
-        $values[$k] = $prev[$k] ?? $v;
-    }
-}
+$selectedDestKey = isset($destinations[$values['destination']]) ? $values['destination'] : 'india';
+$selectedDest = $destinations[$selectedDestKey];
+$values['country'] = $selectedDest['country'];
+$values['region'] = (string)($selectedDest['region'] ?? '');
+
+$backUrl = $existingUserId > 0 ? '/login' : '/register';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -80,22 +202,25 @@ if ($prev) {
     <div class="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-gray-100">
         <div class="max-w-lg mx-auto px-5 pt-5 pb-3">
             <div class="flex items-center justify-between mb-2">
-                <p class="text-xs font-semibold text-gray-900">Step 1 of 2</p>
-                <a href="/login" class="text-xs text-gray-400 hover:text-gray-600 transition">Already have an account?</a>
+                <p class="text-xs font-semibold text-gray-900">Step 2 of 3</p>
+                <a href="/login" class="text-xs text-gray-400 hover:text-gray-600 transition">
+                    <?= $existingUserId > 0 ? 'Switch account' : 'Already have an account?' ?>
+                </a>
             </div>
             <div class="w-full h-1 bg-gray-200 rounded-full overflow-hidden">
-                <div class="h-full bg-gray-900 rounded-full transition-all duration-500" style="width:50%"></div>
+                <div class="h-full bg-gray-900 rounded-full transition-all duration-500" style="width:66%"></div>
             </div>
         </div>
     </div>
 
-    <!-- ── Form ───────────────────────────────────── -->
-    <form method="POST" action="" class="max-w-lg mx-auto px-5 pb-32">
-        <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+    <!-- ── Form card ──────────────────────────────── -->
+    <div class="max-w-lg mx-auto px-4 sm:px-5 pt-5 pb-32">
+    <form method="POST" action="" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 sm:p-7">
+        <input type="hidden" name="_token" value="<?= htmlspecialchars(auth_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
 
         <!-- Errors -->
         <?php if ($errors): ?>
-            <div class="mt-4 rounded-xl bg-red-50 border border-red-200 px-4 py-3">
+            <div class="mb-5 rounded-xl bg-red-50 border border-red-200 px-4 py-3">
                 <?php foreach ($errors as $e): ?>
                     <p class="text-sm text-red-600 flex items-start gap-2">
                         <svg class="w-4 h-4 mt-0.5 flex-none" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.28 7.22a.75.75 0 00-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 101.06 1.06L10 11.06l1.72 1.72a.75.75 0 101.06-1.06L11.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L10 8.94 8.28 7.22z" clip-rule="evenodd"/></svg>
@@ -106,33 +231,13 @@ if ($prev) {
         <?php endif; ?>
 
         <!-- Heading -->
-        <h1 class="mt-6 text-2xl font-bold text-gray-900">Tell us about your place</h1>
-        <p class="mt-1 text-sm text-gray-500 leading-relaxed">
+        <h1 class="text-2xl font-bold text-gray-900">Tell us about your place</h1>
+        <p class="mt-1.5 text-sm text-gray-500 leading-relaxed">
             This appears on your live menu. You can change it all later.
         </p>
 
-        <!-- ── Email ─────────────────────────────── -->
-        <label class="block mt-6 text-xs font-semibold text-gray-700 mb-1.5" for="email">
-            Email address
-        </label>
-        <input id="email" name="email" type="email" required
-               value="<?= htmlspecialchars($values['email'], ENT_QUOTES, 'UTF-8') ?>"
-               placeholder="you@example.com"
-               class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
-                      placeholder:text-gray-400 transition">
-
-        <!-- ── Password ──────────────────────────── -->
-        <label class="block mt-4 text-xs font-semibold text-gray-700 mb-1.5" for="password">
-            Password
-        </label>
-        <input id="password" name="password" type="password" required minlength="8"
-               value="<?= htmlspecialchars($values['password'], ENT_QUOTES, 'UTF-8') ?>"
-               placeholder="Min. 8 characters"
-               class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
-                      placeholder:text-gray-400 transition">
-
         <!-- ── Restaurant Name ─────────────────────── -->
-        <label class="block mt-6 text-xs font-semibold text-gray-700 mb-1.5" for="restaurant_name">
+        <label class="block mt-5 text-xs font-semibold text-gray-700 mb-1.5" for="restaurant_name">
             Restaurant name
         </label>
         <input id="restaurant_name" name="restaurant_name" type="text" required
@@ -151,45 +256,75 @@ if ($prev) {
                class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
                       placeholder:text-gray-400 transition">
 
-        <!-- ── Country + Currency ───────────────────── -->
-        <div class="mt-4 grid grid-cols-2 gap-3">
-            <div>
-                <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="country">Country</label>
-                <select id="country" name="country"
-                        class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
-                               transition">
-                    <?php
-                    $countries = ['India','United States','United Kingdom','UAE','Canada','Australia','Germany','France','Singapore','Japan'];
-                    foreach ($countries as $c):
-                    ?>
-                        <option value="<?= $c ?>" <?= $values['country'] === $c ? 'selected' : '' ?>><?= $c ?></option>
-                    <?php endforeach; ?>
-                </select>
+        <!-- ── Country + Currency side by side ─────── -->
+        <div class="mt-5 grid grid-cols-2 gap-3 items-start">
+            <div class="min-w-0">
+                <label class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1.5" for="destination_search">
+                    Country
+                </label>
+                <input type="hidden" id="destination" name="destination" value="<?= htmlspecialchars($selectedDestKey, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" id="country" name="country" value="<?= htmlspecialchars($values['country'], ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" id="region" name="region" value="<?= htmlspecialchars($values['region'], ENT_QUOTES, 'UTF-8') ?>">
+                <div class="relative" id="destination-picker">
+                    <div class="relative">
+                        <svg class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/>
+                        </svg>
+                        <input id="destination_search" type="text" autocomplete="off" role="combobox"
+                               aria-expanded="false" aria-controls="destination_options" aria-autocomplete="list"
+                               value="<?= htmlspecialchars($selectedDest['label'], ENT_QUOTES, 'UTF-8') ?>"
+                               placeholder="Search country..."
+                               class="input-focus w-full rounded-xl border border-gray-200 bg-gray-50/70 pl-9 pr-3 py-2.5 text-sm
+                                      text-gray-900 placeholder:text-gray-400 transition">
+                    </div>
+                    <div id="destination_options" role="listbox"
+                         class="hidden absolute z-20 mt-1.5 w-[20rem] max-w-[calc(100vw-2.5rem)] max-h-64 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg shadow-gray-900/5 py-1.5">
+                        <?php foreach ($destinations as $key => $dest): ?>
+                            <?php
+                            $destSearch = strtolower(implode(' ', array_filter([
+                                $key, $dest['label'], $dest['country'], $dest['region'] ?? '',
+                                $dest['currency'], dm_currency_label($dest['currency']),
+                            ])));
+                            ?>
+                            <button type="button" role="option"
+                                    data-dest-key="<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>"
+                                    data-dest-label="<?= htmlspecialchars($dest['label'], ENT_QUOTES, 'UTF-8') ?>"
+                                    data-dest-country="<?= htmlspecialchars($dest['country'], ENT_QUOTES, 'UTF-8') ?>"
+                                    data-dest-region="<?= htmlspecialchars((string)($dest['region'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                    data-dest-currency="<?= htmlspecialchars($dest['currency'], ENT_QUOTES, 'UTF-8') ?>"
+                                    data-dest-search="<?= htmlspecialchars($destSearch, ENT_QUOTES, 'UTF-8') ?>"
+                                    aria-selected="<?= $selectedDestKey === $key ? 'true' : 'false' ?>"
+                                    class="dest-option w-full text-left px-3.5 py-2.5 text-sm hover:bg-gray-50 transition
+                                           <?= $selectedDestKey === $key ? 'bg-gray-50' : '' ?>">
+                                <span class="block font-medium text-gray-900"><?= htmlspecialchars($dest['label'], ENT_QUOTES, 'UTF-8') ?></span>
+                                <span class="block text-[11px] text-gray-400">
+                                    <?= htmlspecialchars($dest['country'], ENT_QUOTES, 'UTF-8') ?>
+                                    <?= !empty($dest['region']) ? '· ' . htmlspecialchars($dest['region'], ENT_QUOTES, 'UTF-8') : '' ?>
+                                    · <?= htmlspecialchars($dest['currency'] . ' ' . dm_currency_symbol($dest['currency']), ENT_QUOTES, 'UTF-8') ?>
+                                </span>
+                            </button>
+                        <?php endforeach; ?>
+                        <p id="destination_empty" class="hidden px-3.5 py-3 text-xs text-gray-400">No matching destination.</p>
+                    </div>
+                </div>
             </div>
-            <div>
-                <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="currency">Currency</label>
-                <select id="currency" name="currency"
-                        class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
-                               transition">
-                    <?php
-                    $currencies = [
-                        'INR' => 'Indian Rupee (₹)',
-                        'USD' => 'US Dollar ($)',
-                        'GBP' => 'British Pound (£)',
-                        'AED' => 'UAE Dirham (د.إ)',
-                        'CAD' => 'Canadian Dollar (C$)',
-                        'AUD' => 'Australian Dollar (A$)',
-                        'EUR' => 'Euro (€)',
-                        'SGD' => 'Singapore Dollar (S$)',
-                        'JPY' => 'Japanese Yen (¥)',
-                    ];
-                    foreach ($currencies as $code => $label):
-                    ?>
-                        <option value="<?= $code ?>" <?= $values['currency'] === $code ? 'selected' : '' ?>><?= $label ?></option>
-                    <?php endforeach; ?>
-                </select>
+            <div class="min-w-0">
+                <label class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1.5" for="currency">Currency</label>
+                <div class="relative">
+                    <select id="currency" name="currency"
+                            class="input-focus appearance-none w-full rounded-xl border border-gray-200 bg-gray-50/70 pl-3 pr-8 py-2.5 text-sm
+                                   text-gray-900 transition">
+                        <?php foreach ($currencies as $code => $cur): ?>
+                            <option value="<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>" <?= $values['currency'] === $code ? 'selected' : '' ?> title="<?= htmlspecialchars($cur['name'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($code . ' · ' . $cur['symbol'], ENT_QUOTES, 'UTF-8') ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <svg class="w-4 h-4 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/>
+                    </svg>
+                </div>
             </div>
         </div>
+        <p class="mt-2 text-[11px] leading-relaxed text-gray-400">We suggest the local currency from your country — you can change it anytime.</p>
 
         <!-- ── Language ────────────────────────────── -->
         <label class="block mt-4 text-xs font-semibold text-gray-700 mb-1.5" for="language">
@@ -198,27 +333,15 @@ if ($prev) {
         <select id="language" name="language"
                 class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm bg-white
                        transition">
-            <?php
-            $languages = [
-                'en' => 'English',
-                'hi' => 'Hindi',
-                'ar' => 'Arabic',
-                'fr' => 'French',
-                'de' => 'German',
-                'es' => 'Spanish',
-                'pt' => 'Portuguese',
-                'ja' => 'Japanese',
-            ];
-            foreach ($languages as $code => $label):
-            ?>
-                <option value="<?= $code ?>" <?= $values['language'] === $code ? 'selected' : '' ?>><?= $label ?></option>
+            <?php foreach ($languages as $code => $lang): ?>
+                <option value="<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>" title="<?= htmlspecialchars($lang['name'], ENT_QUOTES, 'UTF-8') ?>" <?= $values['language'] === $code ? 'selected' : '' ?>><?= htmlspecialchars($lang['label'], ENT_QUOTES, 'UTF-8') ?></option>
             <?php endforeach; ?>
         </select>
-        <p class="mt-1 text-[11px] text-gray-400">Sets the default language guests see on your live menu. English is used unless changed.</p>
+        <p class="mt-1 text-[11px] text-gray-400">Sets the language of buttons and labels on your live menu. Your restaurant name and menu items stay exactly as you write them.</p>
 
         <!-- ── Order channel ───────────────────────── -->
         <label class="block mt-5 text-xs font-semibold text-gray-700 mb-2">Order bookings via</label>
-        <input type="hidden" id="order_channel" name="order_channel" value="<?= $values['order_channel'] ?>">
+        <input type="hidden" id="order_channel" name="order_channel" value="<?= htmlspecialchars($values['order_channel'], ENT_QUOTES, 'UTF-8') ?>">
         <div class="grid grid-cols-2 gap-3">
             <button type="button" data-channel="whatsapp"
                     class="flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium
@@ -246,10 +369,10 @@ if ($prev) {
 
         <!-- ── Phone number ────────────────────────── -->
         <div id="phone-group">
-            <label class="block mt-4 text-xs font-semibold text-gray-700 mb-1.5" for="phone_number">
-                WhatsApp number
+            <label id="phone-label" class="block mt-4 text-xs font-semibold text-gray-700 mb-1.5" for="phone_number">
+                <?= $values['order_channel'] === 'telegram' ? 'Telegram number' : 'WhatsApp number' ?>
             </label>
-            <input id="phone_number" name="phone_number" type="tel"
+            <input id="phone_number" name="phone_number" type="tel" required
                    value="<?= htmlspecialchars($values['phone_number'], ENT_QUOTES, 'UTF-8') ?>"
                    placeholder="+91 98765 43210"
                    class="input-focus w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm
@@ -260,7 +383,7 @@ if ($prev) {
         <!-- ── Nav buttons ─────────────────────────── -->
         <div class="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-100">
             <div class="max-w-lg mx-auto px-5 py-4 flex gap-3">
-                <a href="/login"
+                <a href="<?= htmlspecialchars($backUrl, ENT_QUOTES, 'UTF-8') ?>"
                    class="flex-none rounded-xl border border-gray-300 px-5 py-3 text-sm font-medium
                           text-gray-700 hover:bg-gray-50 active:scale-[0.98] transition-all">
                     Back
@@ -273,28 +396,119 @@ if ($prev) {
             </div>
         </div>
     </form>
+    </div>
 
     <script>
     document.addEventListener('DOMContentLoaded', () => {
-        const channelBtns = document.querySelectorAll('[data-channel]');
-        const phoneGroup  = document.getElementById('phone-group');
-        const channelInput = document.getElementById('order_channel');
+        /* ── Searchable destination selector + auto currency ── */
+        const destPicker     = document.getElementById('destination-picker');
+        const destSearch     = document.getElementById('destination_search');
+        const destOptions    = document.getElementById('destination_options');
+        const destEmpty      = document.getElementById('destination_empty');
+        const destHidden     = document.getElementById('destination');
+        const countryHidden  = document.getElementById('country');
+        const regionHidden   = document.getElementById('region');
+        const currencySelect = document.getElementById('currency');
 
-        function sync() {
-            const active = document.querySelector('[data-channel].bg-\\[\\#22C55E\\]');
-            const val = active?.dataset.channel ?? 'whatsapp';
-            channelInput.value = val;
-            phoneGroup.style.display = val === 'whatsapp' ? 'block' : 'none';
+        if (destPicker && destSearch && destOptions && destHidden && currencySelect) {
+            const options = Array.from(destOptions.querySelectorAll('.dest-option'));
+
+            const filterDestinations = (query) => {
+                const q = query.trim().toLowerCase();
+                let visible = 0;
+                options.forEach(btn => {
+                    const hay = (btn.dataset.destSearch || '').toLowerCase();
+                    const show = q === '' || hay.includes(q);
+                    btn.classList.toggle('hidden', !show);
+                    if (show) visible++;
+                });
+                if (destEmpty) destEmpty.classList.toggle('hidden', visible > 0);
+            };
+
+            const openDestinations = () => {
+                destOptions.classList.remove('hidden');
+                destSearch.setAttribute('aria-expanded', 'true');
+            };
+            const closeDestinations = () => {
+                destOptions.classList.add('hidden');
+                destSearch.setAttribute('aria-expanded', 'false');
+            };
+
+            const selectDestination = (btn) => {
+                destHidden.value = btn.dataset.destKey || '';
+                if (countryHidden) countryHidden.value = btn.dataset.destCountry || '';
+                if (regionHidden) regionHidden.value = btn.dataset.destRegion || '';
+                destSearch.value = btn.dataset.destLabel || '';
+                options.forEach(b => {
+                    const active = b === btn;
+                    b.classList.toggle('bg-gray-50', active);
+                    b.setAttribute('aria-selected', active ? 'true' : 'false');
+                });
+                const suggested = btn.dataset.destCurrency || '';
+                if (suggested && Array.from(currencySelect.options).some(o => o.value === suggested)) {
+                    currencySelect.value = suggested;
+                }
+                closeDestinations();
+            };
+
+            destSearch.addEventListener('focus', () => {
+                filterDestinations('');
+                openDestinations();
+                destSearch.select();
+            });
+            destSearch.addEventListener('input', () => {
+                filterDestinations(destSearch.value);
+                openDestinations();
+            });
+            destSearch.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    destSearch.value = destOptions.querySelector('.dest-option[aria-selected="true"]')?.dataset.destLabel || destSearch.value;
+                    closeDestinations();
+                } else if (e.key === 'Enter') {
+                    const firstVisible = options.find(b => !b.classList.contains('hidden'));
+                    if (firstVisible) {
+                        e.preventDefault();
+                        selectDestination(firstVisible);
+                    }
+                }
+            });
+            options.forEach(btn => {
+                btn.addEventListener('click', () => selectDestination(btn));
+            });
+            document.addEventListener('click', (e) => {
+                if (!destPicker.contains(e.target)) closeDestinations();
+            });
         }
+
+        const channelBtns  = document.querySelectorAll('[data-channel]');
+        const channelInput = document.getElementById('order_channel');
+        const phoneLabel   = document.getElementById('phone-label');
+
+        function paint() {
+            const val = channelInput.value === 'telegram' ? 'telegram' : 'whatsapp';
+            channelBtns.forEach(btn => {
+                const active = btn.dataset.channel === val;
+                btn.classList.toggle('bg-[#22C55E]', active);
+                btn.classList.toggle('text-white', active);
+                btn.classList.toggle('ring-2', active);
+                btn.classList.toggle('ring-black', active);
+                btn.classList.toggle('border-gray-300', !active);
+                btn.classList.toggle('text-gray-700', !active);
+                btn.classList.toggle('bg-white', !active);
+            });
+            if (phoneLabel) {
+                phoneLabel.textContent = val === 'telegram' ? 'Telegram number' : 'WhatsApp number';
+            }
+        }
+
         channelBtns.forEach(btn => {
             btn.addEventListener('click', () => {
-                channelBtns.forEach(b => { b.classList.remove('bg-[#22C55E]','text-white','ring-2','ring-black'); b.classList.add('border-gray-300','text-gray-700','bg-white'); });
-                btn.classList.add('bg-[#22C55E]','text-white','ring-2','ring-black');
-                btn.classList.remove('border-gray-300','text-gray-700','bg-white');
-                sync();
+                channelInput.value = btn.dataset.channel;
+                paint();
             });
         });
-        sync();
+
+        paint();
     });
     </script>
 

@@ -1,57 +1,66 @@
 <?php declare(strict_types=1);
 
 /**
- * DearMenu – Login / Signup Page
+ * DearMenu – Login / Email Entry Page
  * PHP 8.2 + Tailwind CSS 3.x
  */
 
-session_start();
+require_once __DIR__ . '/config/auth.php';
+auth_session_start();
+auth_csrf_token();
 
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
+unset($_SESSION['login_detected'], $_SESSION['google_expected_email']);
 
 $error = '';
 $email = '';
 
+$errorMessages = [
+    'invalid_state'           => 'Your Google sign-in session expired. Please try again.',
+    'google_denied'           => 'Google sign-in was cancelled.',
+    'no_code'                 => 'Google sign-in could not be completed. Please try again.',
+    'token_failed'            => 'Google sign-in could not be completed. Please try again.',
+    'invalid_id_token'        => 'Google sign-in could not be verified. Please try again.',
+    'email_unverified'        => 'Your Google email address is not verified. Please verify it with Google and try again.',
+    'email_mismatch'          => 'The Google account you selected does not match the email you entered. Please try again.',
+    'no_email'                => 'We could not read the email address from your Google account.',
+    'google_account_exists'   => 'This email already has a DearMenu account. Enter your email to continue.',
+    'google_account_mismatch' => 'This email is linked to a different Google account.',
+    'oauth_not_configured'    => 'Google sign-in is not available right now.',
+    'curl_missing'            => 'Google sign-in is not available right now.',
+    'server_error'            => 'Something went wrong. Please try again.',
+];
+
+if (isset($_GET['error']) && is_string($_GET['error']) && isset($errorMessages[$_GET['error']])) {
+    $error = $errorMessages[$_GET['error']];
+}
+
+if (isset($_GET['email']) && is_string($_GET['email'])) {
+    $candidate = auth_normalize_email($_GET['email']);
+    if (auth_valid_email($candidate)) {
+        $email = $candidate;
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $csrfToken = $_POST['_token'] ?? '';
-    if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+    $error = '';
+
+    if (!auth_csrf_verify($_POST['_token'] ?? null)) {
         $error = 'Invalid security token. Please try again.';
     } else {
-        $email    = trim($_POST['email'] ?? '');
-        $password = $_POST['password'] ?? '';
+        $email = auth_normalize_email((string)($_POST['email'] ?? ''));
 
-        if ($email === '' || $password === '') {
-            $error = 'Please fill in all fields.';
-        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        if ($email === '') {
+            $error = 'Please enter your email address.';
+        } elseif (!auth_valid_email($email)) {
             $error = 'Please enter a valid email address.';
         } else {
-            require_once __DIR__ . '/config/database.php';
-            $db = Database::getInstance();
-
-            $user = $db->fetchOne(
-                'SELECT id, email, password_hash FROM users WHERE email = :e LIMIT 1',
-                ['e' => $email]
-            );
-
-            if ($user && password_verify($password, $user['password_hash'])) {
-                $_SESSION['user_id']    = (int)$user['id'];
-                $_SESSION['user_email'] = $user['email'];
-
-                $hasRestaurant = $db->fetchOne(
-                    'SELECT id FROM restaurants WHERE user_id = :uid LIMIT 1',
-                    ['uid' => $user['id']]
-                );
-
-                if ($hasRestaurant) {
-                    header('Location: /live-preview');
-                } else {
-                    header('Location: /register');
-                }
+            try {
+                $location = auth_continue_with_email($email);
+                header('Location: ' . $location);
                 exit;
-            } else {
-                $error = 'Invalid email or password.';
+            } catch (\Throwable $e) {
+                error_log('Login error: ' . $e->getMessage());
+                $error = 'Something went wrong. Please try again.';
             }
         }
     }
@@ -80,35 +89,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </head>
 <body class="min-h-screen bg-[#F9FAFB] flex flex-col items-center justify-center px-4">
 
-    <!-- ── Card ─────────────────────────────────────── -->
-    <div class="w-full max-w-md bg-white rounded-2xl shadow-sm p-8 sm:p-10">
+    <div class="w-full max-w-md bg-white rounded-2xl shadow-sm border border-gray-100 p-8 sm:p-10">
 
-        <!-- Logo -->
         <div class="flex justify-center mb-6">
             <div class="w-11 h-11 rounded-xl bg-gray-900 flex items-center justify-center">
                 <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 002-2V2"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 2v20"/><path stroke-linecap="round" stroke-linejoin="round" d="M21 15V2a5 5 0 00-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>
             </div>
         </div>
 
-        <!-- Heading -->
         <h1 class="text-2xl font-extrabold text-gray-900 text-center tracking-tight">
             Create your digital menu
         </h1>
         <p class="mt-2.5 text-sm text-gray-500 text-center leading-relaxed">
-            A beautiful, contactless menu for your restaurant — live in minutes.<br>
-            No app, no printing.
+            Enter your email to continue.<br>
+            Existing accounts sign in automatically.
         </p>
 
-        <!-- Error message -->
         <?php if ($error): ?>
             <div class="mt-5 rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 font-medium">
                 <?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?>
             </div>
         <?php endif; ?>
 
-        <!-- Google button -->
+        <form method="POST" action="" class="mt-6">
+            <input type="hidden" name="_token" value="<?= htmlspecialchars(auth_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+            <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="email">Email</label>
+            <input id="email" name="email" type="email" required autofocus autocomplete="email"
+                   inputmode="email"
+                   value="<?= htmlspecialchars($email, ENT_QUOTES, 'UTF-8') ?>"
+                   placeholder="you@example.com"
+                   class="input-field">
+
+            <button type="submit"
+                    class="mt-5 w-full bg-[#111827] text-white text-sm font-semibold rounded-xl py-3
+                           hover:bg-gray-800 active:scale-[.98] transition-all">
+                Continue
+            </button>
+        </form>
+
+        <div class="my-5 flex items-center gap-3">
+            <span class="flex-1 h-px bg-gray-200"></span>
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">or</span>
+            <span class="flex-1 h-px bg-gray-200"></span>
+        </div>
+
         <a href="/auth/google/redirect"
-           class="mt-6 flex items-center justify-center gap-3 w-full border border-gray-300 rounded-xl py-3
+           class="flex items-center justify-center gap-3 w-full border border-gray-200 rounded-xl py-3
                   text-sm font-semibold text-gray-700 bg-white hover:bg-gray-50 active:scale-[.98] transition-all">
             <svg class="w-5 h-5" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/>
@@ -119,44 +145,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             Continue with Google
         </a>
 
-        <!-- Separator -->
-        <div class="my-6 flex items-center gap-3">
-            <span class="flex-1 h-px bg-gray-200"></span>
-            <span class="text-xs font-medium text-gray-400">or</span>
-            <span class="flex-1 h-px bg-gray-200"></span>
-        </div>
-
-        <!-- Email / Password form -->
-        <form method="POST" action="">
-            <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
-            <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="email">Email</label>
-            <input id="email" name="email" type="email" required
-                   value="<?= htmlspecialchars($email, ENT_QUOTES, 'UTF-8') ?>"
-                   placeholder="you@example.com"
-                   class="input-field">
-
-            <label class="block text-xs font-semibold text-gray-700 mt-4 mb-1.5" for="password">Password</label>
-            <input id="password" name="password" type="password" required
-                   placeholder="••••••••"
-                   class="input-field">
-
-            <button type="submit"
-                    class="mt-6 w-full bg-[#111827] text-white text-sm font-semibold rounded-xl py-3
-                           hover:bg-gray-800 active:scale-[.98] transition-all">
-                Continue with Email
-            </button>
-        </form>
-
-        <!-- Sign-up link -->
-        <p class="mt-5 text-center text-xs text-gray-500">
-            Don't have an account?
-            <a href="register_step1.php" class="font-semibold text-gray-900 hover:underline underline-offset-2">
-                Sign up
-            </a>
+        <p class="mt-5 text-center text-xs text-gray-500 leading-relaxed">
+            New to DearMenu? Enter your email above to create your menu.
         </p>
     </div>
 
-    <!-- ── Footer badge ─────────────────────────────── -->
     <p class="mt-6 text-xs text-gray-400 font-medium">
         12,000+ menus live · No card required
     </p>

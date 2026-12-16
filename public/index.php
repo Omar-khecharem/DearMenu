@@ -40,8 +40,12 @@ $routes = [
     '/'                 => 'login.php',
     '/login'            => 'login.php',
     '/login.php'        => 'login.php',
-    '/register'         => 'register_step1.php',
-    '/register.php'     => 'register_step1.php',
+    '/register'         => 'register_email.php',
+    '/register.php'     => 'register_email.php',
+    '/register_email'   => 'register_email.php',
+    '/register_email.php' => 'register_email.php',
+    '/register/details' => 'register_step1.php',
+    '/register/step1'   => 'register_step1.php',
     '/register/step2'   => 'register_step2.php',
     '/register_step2.php'=> 'register_step2.php',
     '/register_step1.php'=> 'register_step1.php',
@@ -61,10 +65,22 @@ $routes = [
     '/pos.php'          => 'pos.php',
     '/orders'           => 'orders.php',
     '/orders.php'       => 'orders.php',
+    '/auth/google/redirect'       => 'auth/google/redirect.php',
+    '/auth/google/callback'       => 'auth/google/callback.php',
+    '/api/auth/google/redirect'   => 'auth/google/redirect.php',
+    '/api/auth/google/callback'   => 'auth/google/callback.php',
+    '/api/menu'                   => 'menu_api.php',
+    '/api/menu.php'               => 'menu_api.php',
+    '/menu_api.php'               => 'menu_api.php',
 ];
 
 if (isset($routes[$uri])) {
     require __DIR__ . '/' . $routes[$uri];
+    exit;
+}
+
+if (str_starts_with($uri, '/api/menu/')) {
+    require __DIR__ . '/menu_api.php';
     exit;
 }
 

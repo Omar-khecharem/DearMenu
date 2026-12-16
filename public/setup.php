@@ -16,6 +16,7 @@ ini_set('display_errors', '1');
 echo "<h2>DearMenu Setup</h2><pre>";
 
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/locales.php';
 
 $db = Database::getInstance();
 
@@ -64,7 +65,7 @@ if ($rest) {
             'addr'   => '123 Coffee Lane, Mumbai, India',
             'country'=> 'India',
             'cc'     => 'INR',
-            'cs'     => "\xe2\x82\xb9", // ₹
+            'cs'     => dm_currency_symbol('INR'),
             'lang'   => 'en',
             'oc'     => 'whatsapp',
             'phone'  => '+91 98765 43210',

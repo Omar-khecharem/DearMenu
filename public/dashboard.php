@@ -7,6 +7,7 @@
 
 session_start();
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/locales.php';
 
 if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
 
@@ -17,8 +18,9 @@ if (!$restaurant) {
     $restaurant = [
         'id'=>1,'name'=>'Starbucks India','slug'=>'starbucks-india',
         'address'=>'Phoenix Marketcity, Kurla, Mumbai','place_type'=>'cafe',
-        'theme_color'=>'wine','currency_symbol'=>'₹','promo_active'=>1,
-        'promo_text'=>'Buy any Grande beverage, get a Tall free · 4-6 PM',
+        'theme_color'=>'wine','country'=>'India','currency_code'=>'INR',
+        'currency_symbol'=>dm_currency_symbol('INR'),'language'=>'en','promo_active'=>1,
+        'promo_text'=>'Buy any Grande beverage, get a Tall free - 4-6 PM',
     ];
 }
 
@@ -28,13 +30,15 @@ $allItems = $db->fetchAll('SELECT * FROM menu_items WHERE restaurant_id = :rid A
 $itemsByCategory = [];
 foreach ($allItems as $item) { $itemsByCategory[$item['category_id']][] = $item; }
 $totalItems = count($allItems);
+$ordersCount = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM orders WHERE restaurant_id = :rid', ['rid' => $restaurant['id']])['cnt'] ?? 0);
 
 $themeMap = ['forest'=>'#046A38','terracotta'=>'#C85A32','charcoal'=>'#2B2B2B','wine'=>'#722F37','ocean'=>'#1D5D9B','amber'=>'#C68B59'];
 $themeHex = $themeMap[$restaurant['theme_color']] ?? '#722F37';
 
 $placeLabels = ['cafe'=>'CAFE','restaurant'=>'RESTAURANT','hotel'=>'HOTEL','bar'=>'BAR','ice_cream'=>'ICE CREAM','juice_corner'=>'JUICE CORNER'];
 $placeLabel = $placeLabels[$restaurant['place_type']] ?? 'RESTAURANT';
-$sym = $restaurant['currency_symbol'] ?? '₹';
+$sym = dm_restaurant_currency_symbol($restaurant);
+$symPrefix = dm_currency_prefix($sym);
 $activeNav = 'Live Preview';
 ?>
 <!DOCTYPE html>
@@ -216,7 +220,9 @@ $activeNav = 'Live Preview';
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive ? 'active' : '' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                     <?= $item['label'] ?>
-                    <?php if ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php elseif ($isActive): ?><span class="ml-auto w-1.5 h-1.5 rounded-full bg-gray-900"></span><?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>
@@ -252,6 +258,9 @@ $activeNav = 'Live Preview';
                 <a href="<?= $item['url'] ?>" class="nav-item flex items-center gap-3 px-4 py-3 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition <?= $isActive?'active':'' ?>">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="<?= $item['icon'] ?>"/></svg>
                     <?= $item['label'] ?>
+                    <?php if ($item['label'] === 'Orders'): ?>
+                        <span id="orders-nav-count-mobile" class="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Total orders"><?= $ordersCount ?></span>
+                    <?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>
@@ -382,7 +391,7 @@ $activeNav = 'Live Preview';
                                                 </div>
                                                 <div class="ph-card-foot">
                                                     <div class="ph-price">
-                                                        <span class="sym"><?= $sym ?></span>
+                                                        <span class="sym"><?= htmlspecialchars($sym, ENT_QUOTES, 'UTF-8') ?></span>
                                                         <span class="val"><?= number_format((float)$item['price'], 0) ?></span>
                                                     </div>
                                                     <div class="ph-action-wrap">
@@ -414,7 +423,7 @@ $activeNav = 'Live Preview';
                         </div>
                         <div class="flex-1 min-w-0">
                             <p class="text-white text-[10px] font-bold leading-tight"><span id="ph-cart-n">0</span> item<span id="ph-cart-pl" class="hidden">s</span> in cart</p>
-                            <p class="text-gray-400 text-[8px] mt-0.5">Total: <span id="ph-cart-total" class="font-extrabold text-white">₹0</span></p>
+                            <p class="text-gray-400 text-[8px] mt-0.5">Total: <span id="ph-cart-total" class="font-extrabold text-white"><?= htmlspecialchars(dm_money(0, $restaurant), ENT_QUOTES, 'UTF-8') ?></span></p>
                         </div>
                         <div class="flex-shrink-0 px-3 py-1.5 rounded-lg text-white text-[8px] font-bold uppercase tracking-wider" style="background:<?= $themeHex ?>">
                             View Cart
@@ -434,7 +443,7 @@ $activeNav = 'Live Preview';
 (() => {
     'use strict';
     const cart = {};
-    const sym  = <?= json_encode($sym) ?>;
+    const sym  = <?= json_encode($symPrefix) ?>;
     const theme = <?= json_encode($themeHex) ?>;
     const phoneEl = document.querySelector('.phone-screen');
     const phFloat = document.getElementById('ph-cart-float');
