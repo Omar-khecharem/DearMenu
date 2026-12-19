@@ -1,482 +1,289 @@
-<div align="center">
-
 # DearMenu
 
-**Enterprise-Grade SaaS QR Menu Builder**
+**Proprietary QR menu and restaurant ordering platform**
 
-A production-ready digital menu platform built for restaurants, cafes, bars, and hotels. Restaurant owners create and manage beautiful mobile menus; customers scan a QR code and order directly from their phone — no app download required.
+DearMenu is a PHP/MySQL web application for restaurants, cafes, bars, hotels, and dessert or juice businesses. It lets restaurant owners manage their menu, generate table QR codes, receive orders, and run an in-house point of sale. Customers browse a mobile-first menu and send orders directly through the restaurant's preferred ordering channel.
 
 ---
 
-[![PHP](https://img.shields.io/badge/PHP-8.2-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net/)
-[![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?style=for-the-badge&logo=mysql&logoColor=white)](https://www.mysql.com/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.x-06B6D4?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
-[![License](https://img.shields.io/badge/License-MIT-000000?style=for-the-badge)](LICENSE)
-[![Deploy](https://img.shields.io/badge/Deploy-FTP-green?style=for-the-badge)](#deployment)
-
-[Live Demo](https://dearmenu.com/cafe-mocha) · [Quick Start](#-quick-start) · [Architecture](#-architecture) · [Features](#-features) · [API Reference](#-api-reference)
-
-</div>
+> ## Proprietary Notice — All Rights Reserved
+>
+> **NO PERMISSION IS GRANTED. NO ONE IS AUTHORIZED TO USE THIS PROJECT.**
+>
+> This repository, including its source code, templates, styles, scripts, images, database schema, documentation, and all related materials, is proprietary and confidential.
+>
+> No person or organization may use, access, run, copy, reproduce, modify, adapt, translate, merge, publish, distribute, sublicense, sell, rent, host, deploy, reverse engineer, or create derivative works from any part of this project, in whole or in part, for any purpose, without the prior written authorization of the copyright owner.
+>
+> Viewing or receiving a copy of this repository does not grant any license or any other right. Any unauthorized use is strictly prohibited. See [LICENSE](LICENSE).
 
 ---
 
 ## Overview
 
-DearMenu is a self-hosted SaaS platform that eliminates the need for paper menus and third-party ordering apps. It provides:
-
-- A **menu builder** with drag-and-drop, live preview, and image upload
-- A **customer-facing mobile menu** with premium card-based design
-- A **POS system** for in-house staff order management
-- **QR code generation** with customizable branding for each table
-- **Real-time order tracking** with status pipeline (Pending → Confirmed → Preparing → Ready → Completed)
-- **WhatsApp/Telegram integration** for direct order transmission
-
-| Stakeholder | Capabilities |
+| Area | Purpose |
 |---|---|
-| **Restaurant Owner** | Dashboard, menu builder, QR codes, settings, analytics |
-| **Staff (POS)** | Take orders in-house, manage order status, real-time updates |
-| **Customer** | Browse menu, view photos, add to cart, order via WhatsApp |
+| Menu builder | Create categories and menu items, upload photos, set prices, sizes, availability, and badges |
+| Customer menu | Mobile-first public menu at `/{restaurant-slug}` with cart and direct ordering |
+| Point of Sale | Staff-facing order entry with table selection and order tickets |
+| Orders dashboard | Track and update orders through a status pipeline |
+| QR codes | Generate downloadable table QR codes with restaurant branding |
+| Settings | Manage branding, theme, currency, contact details, promotions, reviews, and order options |
+| Admin | Platform-level administration panel |
+| Onboarding | Account registration, Google sign-in, and restaurant setup |
 
 ---
 
-## Features
+## Current Features
 
 ### Menu Builder
-- **Drag & drop** reordering for categories and items (SortableJS)
-- **Live phone preview** — real-time visualization on the dashboard as you edit
-- **Image upload** with client-side validation (format, size) and error modals
-- **Bulk operations** — toggle availability, rename, reorder
-- **Veg / Non-veg indicators** with visual badges
-- **Sort order persistence** — custom ordering saved to database
 
-### Customer-Facing Mobile Menu (`/slug`)
-- **Premium card-based layout** with food photography
-- **DM Serif Display** serif typography for elegant presentation
-- **Theme-aware styling** — gradients, accent colors, decorative elements per restaurant
-- **Floating cart** with frosted glass design and smooth transitions
-- **WhatsApp / Telegram integration** — orders sent directly to the owner
-- **Category navigation** with sticky pill-based filter bar
-- **Fully responsive** — optimized for phones, tablets, and desktops
-- **SEO-optimized** — JSON-LD structured data, Open Graph, Twitter Cards, canonical URLs, sitemap.xml
+- Category and menu item CRUD with drag-and-drop ordering
+- Live mobile preview while editing
+- Image upload with validation and preview
+- Veg / Non-veg indicators and filters
+- Bestseller and Chef recommended flags
+- Available / unavailable toggles
+- S / M / L sizes with per-size pricing
+- Category-wide size presets saved automatically, defaulting to **All -> S/M/L**
+- Default menu seeding based on restaurant place type
+- Automatic descriptions and portion/calorie metadata for default menu items
+- Default Non-Veg item coverage for every menu category
+- Search, category management, and AJAX inline updates
 
-### Point of Sale (POS)
-- **Category filter** with instant item grid
-- **Photo-rich item cards** for quick visual identification
-- **Split layout** — menu grid + order panel side by side
-- **Mobile drawer** for cart on small screens
-- **One-tap order submission** via WhatsApp/Telegram
+### Customer-Facing Menu (`/{slug}`)
 
-### Orders Dashboard
-- **Real-time status pipeline** — Pending → Confirmed → Preparing → Ready → Completed
-- **Filter tabs** with live count badges
-- **AJAX-powered** — no page reloads on status changes
-- **Status badges** with distinct color coding per state
-- **Order deletion** with confirmation
+- Responsive layout for phones, tablets, and desktop screens
+- Card-based menu with category navigation and filters
+- Portion and calorie information displayed under each item name
+- Item descriptions, photos, prices, and S/M/L size selection
+- Veg / Non-Veg and other menu preference support
+- Bestseller and Chef recommended badges
+- Floating cart and item detail sheet
+- Order submission through the configured channel (such as WhatsApp)
+- Server-side filtering and menu APIs
+- SEO metadata, Open Graph, Twitter Cards, JSON-LD, canonical URLs, and dynamic sitemap
 
-### QR Code Generator
-- **Dynamic QR codes** with customizable frames (Rounded / Square)
-- **Table-specific QR codes** — one per table with table number embedding
-- **Downloadable** as PNG for print
-- **Logo overlay** — restaurant logo centered on QR code
-- **Theme-aware colors** — QR code matches restaurant branding
+### Point of Sale and Orders
 
-### Settings & Profile
-- **Logo upload** with preview and error handling
-- **6 theme presets** + custom hex color picker
-- **Currency symbol** configuration per restaurant
-- **Promotional banner** management with enable/disable toggle
-- **Menu link** with copy-to-clipboard functionality
+- Side-by-side menu and order panel on desktop
+- Mobile order drawer
+- Table-aware order tickets
+- Order status pipeline: Pending -> Confirmed -> Preparing -> Ready -> Completed
+- AJAX updates without page reloads
+- Order filtering, counts, source tracking, order type, and payment fields
+- Multiple restaurants supported in the database schema
 
-### Authentication & Onboarding
-- **Secure login** with `password_hash()` / `password_verify()` (bcrypt)
-- **Google OAuth** integration
-- **Two-step registration** — restaurant info → menu preferences
-- **Session-based** authentication with CSRF protection
-- **Automatic slug generation** — `{shop-name}-{city}` from registration data
+### QR Codes
 
-### Enterprise SEO
-- **JSON-LD structured data** — Restaurant + Menu schema
-- **Open Graph & Twitter Cards** — full social sharing metadata
-- **Dynamic sitemap.xml** — auto-generated from restaurant slugs
-- **robots.txt** — proper crawl directives
-- **Canonical URLs** — prevent duplicate content
-- **Custom error pages** — 403, 404, 500 with branded design
-- **HSTS, CSP, X-Frame-Options** — enterprise security headers
+- Table-specific QR code generation
+- Downloadable PNG output
+- Custom frames, colors, and logo overlay
+- Branding matched to the restaurant theme
+
+### Settings and Branding
+
+- Restaurant profile and contact details
+- Logo upload and removal
+- Theme presets and custom accent colors
+- Currency configuration
+- Promotional banner settings
+- Google Maps URL
+- Restaurant reviews and ads management
+- Order type and auto-accept settings
+- Public menu link with copy-to-clipboard support
+
+### Authentication and Onboarding
+
+- Email/password accounts with bcrypt password hashing
+- Google OAuth sign-in when configured through environment variables
+- Two-step registration: restaurant details, then menu preferences
+- Automatic unique slug generation
+- Session authentication and CSRF protection
+- Separate admin login and admin panel
+
+### Menu Data Defaults
+
+- Default catalogs for cafes, restaurants, hotels, bars, ice cream shops, and juice corners
+- Every default item receives a portion/calorie label and description
+- Existing menu records receive missing portion and description metadata through a backfill routine
+- Existing database items were migrated to include S/M/L sizes by default
+- New items created from the builder have S/M/L sizes enabled by default unless explicitly disabled
 
 ---
 
 ## Tech Stack
 
-| Layer | Technology | Purpose |
-|---|---|---|
-| **Language** | PHP 8.2 | Strict types, named arguments, enums |
-| **Database** | MySQL 8.0 / MariaDB 10.4+ | PDO Singleton, prepared statements |
-| **Frontend** | Tailwind CSS 3.x (CDN) | Utility-first CSS framework |
-| **JavaScript** | Vanilla JS + SortableJS | No framework dependencies |
-| **QR Generation** | Client-side canvas rendering | Zero server overhead |
-| **Fonts** | Google Fonts (DM Serif Display, Inter) | Typography system |
-| **Icons** | Inline SVG | Zero icon library dependencies |
+| Layer | Technology |
+|---|---|
+| Backend | PHP 8.2+ |
+| Database | MySQL 8.0+ / MariaDB 10.4+ |
+| Frontend | HTML, Tailwind CSS (CDN), vanilla JavaScript |
+| Menu builder sorting | SortableJS |
+| QR generation | Client-side canvas rendering |
+| Icons and fonts | Inline SVG, Google Fonts |
+| Deployment | Apache with `mod_rewrite` (or compatible rewrite rules) |
 
-### Architecture Decisions
+### Architecture
 
-- **Zero dependencies** — no Composer, no npm, no framework. Pure PHP + vanilla JS. Instant setup.
-- **Server-rendered** with AJAX enhancements for real-time interactions
-- **PDO Singleton pattern** — single database connection, prepared statements everywhere
-- **Progressive enhancement** — works without JS, better with it
-- **File-based uploads** — no cloud storage dependency, simple deployment
-- **CDN-first** — Tailwind CSS served from CDN, no build step required
+- Server-rendered PHP pages with AJAX enhancements
+- PDO singleton connection with prepared statements
+- No Composer or npm build step is required for the production pages
+- File-based image uploads under `public/uploads/`
+- Environment-variable overrides for sensitive configuration
+- Progressive enhancement: core menu browsing works without complex client frameworks
 
 ---
 
-## Quick Start
+## Project Layout
 
-### Prerequisites
-
-- PHP 8.2 or higher
-- MySQL 8.0+ / MariaDB 10.4+
-- Apache with `mod_rewrite` enabled (or Nginx with rewrite rules)
-
-### Installation
-
-```bash
-# Clone the repository
-git clone https://github.com/Omar-khecharem/DearMenu.git
-cd DearMenu
-
-# Create the database
-mysql -u root -e "CREATE DATABASE dearmenu CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-
-# Import the schema
-mysql -u root dearmenu < public/schema.sql
-
-# Configure database credentials
-# Edit public/config/database.php with your MySQL credentials
-
-# Start the development server
-cd public
-php -S localhost:8000 index.php
+```text
+DearMenu/
+├── public/                         # Production web root
+│   ├── index.php                   # Router and slug resolver
+│   ├── login.php                   # Owner authentication
+│   ├── register_step1.php          # Onboarding: restaurant information
+│   ├── register_step2.php          # Onboarding: menu preferences and loader
+│   ├── dashboard.php               # Owner dashboard and live preview
+│   ├── menu_builder.php            # Menu management interface
+│   ├── pos.php                     # Point of Sale
+│   ├── _pos_order_panel.php        # POS order panel partial
+│   ├── orders.php                  # Orders dashboard
+│   ├── qr_code.php                 # QR code generator
+│   ├── settings.php                # Restaurant settings
+│   ├── public_menu.php             # Customer-facing menu
+│   ├── admin.php                   # Platform admin panel
+│   ├── menu_api.php                # Menu API endpoint
+│   ├── assets/                     # Local CSS and JavaScript helpers
+│   ├── auth/google/                # Google OAuth endpoints/configuration
+│   ├── config/
+│   │   ├── app.php                 # Application configuration
+│   │   ├── auth.php                # Authentication helpers/configuration
+│   │   ├── database.php            # PDO connection
+│   │   ├── default_menu.php        # Default catalogs, metadata, and seeding
+│   │   ├── locales.php             # Translation strings
+│   │   ├── menu.php                # Menu data helpers
+│   │   └── schema.php              # Runtime schema compatibility helpers
+│   ├── migrations/                 # Incremental SQL migrations
+│   ├── uploads/                    # Logos, item photos, default menu images
+│   ├── .htaccess                   # Rewrites, headers, caching, compression
+│   ├── robots.txt
+│   ├── sitemap.xml / sitemap.xsl
+│   ├── manifest.json
+│   ├── schema.sql                  # Base database schema
+│   ├── favicon.svg
+│   ├── 403.html / 500.html
+│   └── ...
+├── config/                         # Legacy root-level configuration scaffold
+├── src/                            # Legacy root-level application scaffold
+├── views/                          # Legacy views
+├── composer.json
+├── LICENSE                         # Proprietary / All Rights Reserved
+└── README.md
 ```
 
-Open [http://localhost:8000](http://localhost:8000) in your browser.
+The production application is deployed from the contents of `public/`. Legacy root-level files are retained for repository history and are not part of the active public web root.
 
-### Demo Account
+---
 
-```
-Email:    demo@dearmenu.com
-Password: password123
-Slug:     cafe-mocha
-```
+## Configuration
 
-### Environment Variables
-
-Configure in `public/config/app.php` or via environment:
+Sensitive values must be provided by the hosting environment. Never commit real database passwords, OAuth secrets, API keys, FTP credentials, or verification tokens.
 
 | Variable | Default | Description |
 |---|---|---|
 | `APP_NAME` | `DearMenu` | Application name |
-| `APP_ENV` | `production` | `production` or `development` |
-| `APP_DEBUG` | `false` | Enable debug mode |
-| `APP_URL` | `https://dearmenu.com` | Base URL |
+| `APP_ENV` | `production` | Environment name |
+| `APP_DEBUG` | `false` | Enables debug output when true |
+| `APP_URL` | `https://dearmenu.com` | Public base URL |
 | `DB_HOST` | `127.0.0.1` | MySQL host |
 | `DB_PORT` | `3306` | MySQL port |
 | `DB_NAME` | `dearmenu` | Database name |
-| `DB_USER` | `root` | MySQL user |
-| `DB_PASS` | (empty) | MySQL password |
+| `DB_USER` | `root` | Database user |
+| `DB_PASS` | empty | Database password |
+| `GOOGLE_CLIENT_ID` | empty | Google OAuth client ID |
+| `GOOGLE_CLIENT_SECRET` | empty | Google OAuth client secret |
+| `GOOGLE_REDIRECT_URI` | `https://dearmenu.com/api/auth/google/callback` | Google OAuth callback |
+
+Configuration files in the repository use environment-variable lookups with safe local defaults. Production credentials must be set on the server side.
 
 ---
 
-## Project Structure
+## Database
 
-```
-DearMenu/
-├── public/                          # Web root (document root)
-│   ├── index.php                    # Central router + slug resolver
-│   ├── login.php                    # User authentication
-│   ├── register_step1.php           # Onboarding: restaurant info
-│   ├── register_step2.php           # Onboarding: menu preferences
-│   ├── dashboard.php                # Live preview dashboard with phone mockup
-│   ├── menu_builder.php             # Full CRUD menu editor + live preview
-│   ├── pos.php                      # Point of Sale system
-│   ├── orders.php                   # Order management dashboard
-│   ├── qr_code.php                  # QR code generator with customization
-│   ├── settings.php                 # Restaurant settings & branding
-│   ├── public_menu.php              # Customer-facing mobile menu (/slug)
-│   ├── _pos_order_panel.php         # POS order panel partial
-│   ├── config/
-│   │   ├── app.php                  # Application configuration
-│   │   └── database.php             # PDO Singleton database connection
-│   ├── auth/
-│   │   └── google/                  # Google OAuth integration
-│   │       ├── config.php
-│   │       ├── redirect.php
-│   │       └── callback.php
-│   ├── uploads/
-│   │   ├── logo/                    # Restaurant logos
-│   │   └── menu/                    # Menu item images
-│   ├── .htaccess                    # Apache rewrite rules + security headers
-│   ├── robots.txt                   # Crawler directives
-│   ├── sitemap.xml                  # Dynamic sitemap (PHP-generated)
-│   ├── manifest.json                # PWA manifest
-│   ├── 403.html                     # Custom 403 error page
-│   └── 500.html                     # Custom 500 error page
-├── .htaccess                        # Root rewrite rules
-├── schema.sql                       # Database schema (7 tables, indexes)
-├── update.sql                       # Migration scripts
-├── deploy_ftp.py                    # FTP deployment script
-├── .gitignore
-└── README.md
-```
+The base schema is in `public/schema.sql`. Core tables:
 
----
-
-## Database Schema
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      DATABASE SCHEMA                        │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  users ──────────┐                                         │
-│                  │ 1:1                                      │
-│  restaurants ────┤                                         │
-│                  │                                          │
-│  categories ─────┤─── menu_items                           │
-│                  │                                          │
-│  orders ─────────┤                                         │
-│                  │                                          │
-│  tables ─────────┤─── qr_codes                             │
-│                  │                                          │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### Tables
-
-| Table | Purpose | Key Features |
-|---|---|---|
-| `users` | Authentication accounts | Email/password, Google OAuth |
-| `restaurants` | Restaurant profiles | Slug (unique), theme, currency, logo, promo |
-| `categories` | Menu categories | Sortable, restaurant-scoped |
-| `menu_items` | Menu items | Price, veg flag, image, availability, sort order |
-| `orders` | POS & online orders | JSON items, status pipeline, timestamps |
-| `tables` | Physical tables | Table number, QR code linking |
-| `qr_codes` | Generated QR codes | Table-specific, downloadable |
-
-### Entity Relationships
-
-```
-users (1) ──── (1) restaurants
-restaurants (1) ──── (N) categories
-restaurants (1) ──── (N) menu_items
-categories (1) ──── (N) menu_items
-restaurants (1) ──── (N) orders
-restaurants (1) ──── (N) tables
-restaurants (1) ──── (N) qr_codes
-```
-
----
-
-## API Reference
-
-All endpoints accept `POST` with `application/x-www-form-urlencoded` or `multipart/form-data`. All mutations require a valid session and CSRF token.
-
-### Menu Builder
-
-| Action | Method | Parameters | Response |
-|---|---|---|---|
-| `add_category` | POST | `category_name` | `{ok, id, name}` |
-| `delete_category` | POST | `category_id` | `{ok}` |
-| `rename_category` | POST | `category_id, name` | `{ok}` |
-| `add_item` | POST | `item_category, item_name, item_portion, item_price, item_veg` | `{ok, id, name, portion, price, veg}` |
-| `edit_item` | POST | `item_id, name, portion_info, price, is_veg` | `{ok, name, portion, price, veg}` |
-| `delete_item` | POST | `item_id` | `{ok}` |
-| `toggle_available` | POST | `item_id` | `{ok}` |
-| `upload_image` | POST | `item_id, image` (file) | `{ok, url}` |
-| `save_order` | POST | `categories_order, items_order, moves` | `{ok}` |
-
-### Orders
-
-| Action | Method | Parameters | Response |
-|---|---|---|---|
-| `update_status` | POST | `order_id, status` | `{ok}` |
-| `delete_order` | POST | `order_id` | `{ok}` |
-| `create_order` | POST | `items, table_number, notes` | `{ok, id}` |
-
-### Settings
-
-| Action | Method | Parameters | Response |
-|---|---|---|---|
-| `upload_logo` | POST | `logo` (file) | `{ok, url}` |
-| `remove_logo` | POST | — | `{ok}` |
-| `update_theme` | POST | `theme_color` | `{ok, color}` |
-| `update_profile` | POST | `restaurant_name, address, phone_number, ...` | Redirect |
-
-### QR Code
-
-| Action | Method | Parameters | Response |
-|---|---|---|---|
-| `upload_logo` | POST | `logo` (file) | `{ok, url}` |
-
----
-
-## Design System
-
-### Theme Presets
-
-| Name | Hex | Use Case |
-|---|---|---|
-| Forest | `#046A38` | Organic, health-focused |
-| Terracotta | `#C85A32` | Italian, Mediterranean |
-| Charcoal | `#2B2B2B` | Modern, upscale |
-| Wine | `#722F37` | Bistro, fine dining |
-| Ocean | `#1D5D9B` | Seafood, coastal |
-| Amber | `#C68B59` | Bakery, brunch |
-
-### Typography
-
-| Element | Font | Weight | Size |
-|---|---|---|---|
-| Menu headings | DM Serif Display | 400 | 18px |
-| Card titles | DM Serif Display | 400 | 18px |
-| Body text | Inter | 400-800 | 12-22px |
-| UI elements | Inter | 500-700 | 11-14px |
-
-### Card Design
-
-```
-┌──────────────────────────────────────────┐
-│  ┌──────────┐  Item Name                 │
-│  │          │  ─── decorative line       │
-│  │  Image   │  Portion info              │
-│  │  150px   │                            │
-│  └──────────┘  ₹ Price    [ Add + ]     │
-└──────────────────────────────────────────┘
-```
-
----
-
-## Security
-
-| Layer | Implementation |
+| Table | Purpose |
 |---|---|
-| **SQL Injection** | PDO prepared statements with parameter binding |
-| **XSS Prevention** | `htmlspecialchars()` on all user output |
-| **CSRF Protection** | Token-based validation on all POST mutations |
-| **Session Security** | Server-side sessions with configurable lifetime |
-| **File Uploads** | Extension whitelist (jpg, png, webp, gif) + size limit (2-5MB) |
-| **Password Hashing** | bcrypt via `password_hash()` / `password_verify()` |
-| **HTTP Headers** | HSTS, CSP, X-Frame-Options, X-Content-Type-Options |
-| **Secrets Management** | Credentials in config files, excluded from git via .gitignore |
+| `users` | Owner/staff authentication accounts |
+| `restaurants` | Restaurant profile, slug, branding, menu settings |
+| `categories` | Menu categories, scoped to a restaurant |
+| `menu_items` | Products, prices, descriptions, images, sizes, badges |
+| `tables` | Physical tables used by POS and QR codes |
+| `orders` | POS and online orders with status pipeline and metadata |
+| `restaurant_ads` | Promotional ad records |
+| `restaurant_reviews` | Guest reviews and ratings |
+
+Apply incremental changes from `public/migrations/` in filename order after the base schema. The migration set covers:
+
+- Auto-load settings
+- Menu item sort order
+- Order source
+- Order type and payment
+- Restaurant region
+- Item S/M/L sizes and bestseller flag
+- Google Maps URL
+- Menu experience settings
+- Chef recommended flag
 
 ---
 
-## Performance
+## Internal Deployment Notes
 
-| Metric | Approach |
-|---|---|
-| **Zero dependencies** | No npm, no Composer, no framework overhead |
-| **CDN assets** | Tailwind CSS served from CDN, no build step |
-| **Lazy loading** | Images use `loading="lazy"` attribute |
-| **AJAX operations** | No full page reloads for CRUD operations |
-| **Compression** | Gzip/deflate via .htaccess |
-| **Browser caching** | Aggressive caching for static assets (1 year) |
-| **Minimal footprint** | Single PHP file per page, ~900 lines max |
+These notes are for the project owner only and do not grant deployment or usage rights to anyone else.
 
----
+1. Serve the contents of `public/` as the website document root.
+2. Import `public/schema.sql`, then apply pending files from `public/migrations/`.
+3. Set database and Google OAuth environment variables in the hosting panel.
+4. Enable Apache `mod_rewrite`.
+5. Ensure `public/uploads/` is writable by PHP.
+6. Keep credentials out of Git and out of public web-accessible files.
+7. Verify admin pages redirect unauthenticated visitors to the login page.
 
-## Deployment
+The included `public/.htaccess` handles:
 
-### Hostinger (Current Production)
-
-```bash
-# Deploy via FTP
-python deploy_ftp.py
-```
-
-The deploy script uploads the `public/` directory to Hostinger via FTP.
-
-### Manual Deployment
-
-1. Upload `public/` contents to your web server's document root
-2. Create the MySQL database and import `schema.sql`
-3. Configure `public/config/database.php` with your credentials
-4. Ensure `mod_rewrite` is enabled (Apache)
-5. Set proper permissions on `public/uploads/` directory
-
-### Apache Configuration
-
-The included `.htaccess` handles:
-- HTTPS enforcement
-- Clean URL routing (`/slug` → `public_menu.php`)
-- Security headers (HSTS, CSP, X-Frame-Options)
-- Gzip compression
-- Browser caching
-- Sensitive file blocking
+- HTTPS enforcement where supported
+- Clean slug routing to `public_menu.php`
+- Security headers such as HSTS, CSP, X-Frame-Options, and nosniff
+- Gzip/deflate compression
+- Static asset caching
+- Blocking access to sensitive files and directories
 
 ---
 
-## Browser Support
+## Security and Data Handling
 
-| Browser | Status |
-|---|---|
-| Chrome 90+ | Full support |
-| Firefox 88+ | Full support |
-| Safari 14+ | Full support |
-| Edge 90+ | Full support |
-| Mobile Safari (iOS 14+) | Optimized |
-| Chrome Android | Optimized |
+- Prepared statements with parameter binding for database access
+- Output escaping with `htmlspecialchars()` for HTML contexts
+- CSRF validation on state-changing requests
+- Server-side sessions with configurable lifetime
+- Password hashing with `password_hash()` / `password_verify()`
+- Upload extension whitelist and file size limits
+- Security headers in `.htaccess`
+- User uploads and runtime credentials excluded from version control
+- Repository copies sanitized so production secrets are not stored in Git
 
----
-
-## Roadmap
-
-- [ ] Multi-language support (i18n)
-- [ ] Real-time WebSocket order updates
-- [ ] Stripe/Razorpay payment integration
-- [ ] Restaurant analytics dashboard
-- [ ] Multi-branch management
-- [ ] Customer loyalty program
-- [ ] Email/SMS order notifications
-- [ ] Menu scheduling (breakfast/lunch/dinner)
-- [ ] Inventory tracking
-- [ ] Staff role management (admin, chef, waiter)
-
----
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'feat: add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-### Commit Convention
-
-This project follows [Conventional Commits](https://www.conventionalcommits.org/):
-
-```
-feat:     New feature
-fix:      Bug fix
-docs:     Documentation changes
-style:    Code style changes (formatting, no logic change)
-refactor: Code refactoring
-perf:     Performance improvement
-test:     Adding or updating tests
-chore:    Build process or auxiliary tool changes
-```
+If a secret is ever exposed, rotate it immediately on the server and in the relevant provider console.
 
 ---
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+**Proprietary — All Rights Reserved.**
+
+Copyright (c) 2026 Omar Khecharem / DearMenu.
+
+No permission is granted to use, copy, modify, distribute, deploy, host, sublicense, sell, or otherwise exploit this project or any part of it. See [LICENSE](LICENSE) for the full notice.
 
 ---
 
-<div align="center">
-
-**Built with precision for restaurant owners who deserve a beautiful digital presence.**
-
-[![GitHub](https://img.shields.io/badge/GitHub-Omar--khecharem-181717?style=for-the-badge&logo=github)](https://github.com/Omar-khecharem)
-
-</div>
+**Owner:** [Omar Khecharem](https://github.com/Omar-khecharem)
