@@ -99,6 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – POS</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = { theme: { extend: { fontFamily: { sans: ['"Inter"','system-ui','sans-serif'] } } } }

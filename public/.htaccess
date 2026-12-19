@@ -73,7 +73,7 @@ RewriteRule ^$ /index.php [L]
     Header always set Referrer-Policy "strict-origin-when-cross-origin" env=!MODSEC
     
     # Permissions Policy
-    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()" env=!MODSEC
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(self)" env=!MODSEC
     
     # Content Security Policy (relaxed for CDN)
     Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self';" env=!MODSEC

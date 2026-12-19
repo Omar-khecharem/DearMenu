@@ -10,6 +10,71 @@ require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/config/locales.php';
 require_once __DIR__ . '/config/default_menu.php';
 
+function dm_menu_size_labels(): array
+{
+    return ['S' => 'Small', 'M' => 'Medium', 'L' => 'Large'];
+}
+
+function dm_ensure_builder_columns(Database $db): void
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $columns = [
+        'description' => 'ALTER TABLE menu_items ADD COLUMN description TEXT NULL AFTER portion_info',
+        'sizes_json' => 'ALTER TABLE menu_items ADD COLUMN sizes_json LONGTEXT NULL AFTER image_url',
+        'is_bestseller' => 'ALTER TABLE menu_items ADD COLUMN is_bestseller TINYINT(1) NOT NULL DEFAULT 0 AFTER sizes_json',
+        'is_recommended' => 'ALTER TABLE menu_items ADD COLUMN is_recommended TINYINT(1) NOT NULL DEFAULT 0 AFTER is_bestseller',
+    ];
+    try {
+        $existingCols = array_column($db->fetchAll('SHOW COLUMNS FROM menu_items'), 'Field');
+        foreach ($columns as $column => $sql) {
+            if (!in_array($column, $existingCols, true)) {
+                $db->execute($sql);
+            }
+        }
+    } catch (\Throwable $e) {
+        error_log('Menu builder column check failed: ' . $e->getMessage());
+    }
+}
+
+function dm_normalize_menu_sizes(mixed $raw): ?array
+{
+    if ($raw === null || $raw === '') return null;
+    if (is_string($raw)) {
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) return null;
+        $raw = $decoded;
+    }
+    if (!is_array($raw)) return null;
+    $out = [];
+    foreach (dm_menu_size_labels() as $key => $label) {
+        $entry = $raw[$key] ?? null;
+        if (!is_array($entry)) continue;
+        $price = (float)($entry['price'] ?? 0);
+        if ($price <= 0) continue;
+        $out[$key] = [
+            'price' => $price,
+            'available' => !empty($entry['available']) ? 1 : 0,
+        ];
+    }
+    return $out ?: null;
+}
+
+function dm_decode_menu_sizes(?string $raw): array
+{
+    if ($raw === null || $raw === '') return [];
+    $decoded = json_decode($raw, true);
+    return dm_normalize_menu_sizes(is_array($decoded) ? $decoded : null) ?? [];
+}
+
+function dm_encode_menu_sizes(?array $sizes): ?string
+{
+    $normalized = dm_normalize_menu_sizes($sizes);
+    if ($normalized === null) return null;
+    return json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
 if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
 
 // Generate CSRF token if not present
@@ -24,6 +89,7 @@ $restaurant = $db->fetchOne('SELECT * FROM restaurants WHERE user_id = :uid LIMI
 if (!$restaurant) { header('Location: /register'); exit; }
 
 $rid = (int)$restaurant['id'];
+dm_ensure_builder_columns($db);
 try {
     dm_seed_default_menu_if_empty($db, $rid);
 } catch (\Throwable $e) {
@@ -88,16 +154,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $catId   = (int)($_POST['item_category'] ?? 0);
         $name    = trim($_POST['item_name'] ?? '');
         $portion = trim($_POST['item_portion'] ?? '');
+        $desc    = trim((string)($_POST['item_description'] ?? ''));
+        $meta    = dm_default_menu_item_meta($name);
+        if ($portion === '') { $portion = $meta['portion']; }
+        if ($desc === '')    { $desc = $meta['description']; }
         $price   = (float)($_POST['item_price'] ?? 0);
-        $isVeg   = isset($_POST['item_veg']) ? 1 : 0;
+        $isVeg   = (isset($_POST['item_veg']) && (string)$_POST['item_veg'] !== '0') ? 1 : 0;
+        $isBest  = isset($_POST['item_bestseller']) ? 1 : 0;
+        $isRec   = isset($_POST['item_recommended']) ? 1 : 0;
+        $sizesEnabled = ((string)($_POST['item_sizes_enabled'] ?? '1') !== '0') ? 1 : 0;
+        $catOwned = $db->fetchOne('SELECT id FROM categories WHERE id=:c AND restaurant_id=:r', ['c'=>$catId, 'r'=>$rid]);
 
-        if ($catId > 0 && $name !== '' && $price > 0) {
+        if ($catOwned && $name !== '' && $price > 0) {
+            $sizes = null;
+            if ($sizesEnabled) {
+                $sizes = [];
+                foreach (['S','M','L'] as $k) {
+                    $sizes[$k] = ['price' => $price, 'available' => 1];
+                }
+            }
             $newId = $db->insert(
-                'INSERT INTO menu_items (category_id, restaurant_id, name, portion_info, price, is_veg, is_available) VALUES (:c,:r,:n,:p,:pr,:v,1)',
+                'INSERT INTO menu_items (category_id, restaurant_id, name, portion_info, description, price, is_veg, is_available, sizes_json, is_bestseller, is_recommended) VALUES (:c,:r,:n,:p,:d,:pr,:v,1,:sz,:b,:rec)',
                 ['c'=>$catId, 'r'=>$rid, 'n'=>htmlspecialchars($name, ENT_QUOTES, 'UTF-8'),
-                 'p'=>htmlspecialchars($portion, ENT_QUOTES, 'UTF-8'), 'pr'=>$price, 'v'=>$isVeg]
+                 'p'=>htmlspecialchars($portion, ENT_QUOTES, 'UTF-8'),
+                 'd'=>$desc !== '' ? htmlspecialchars($desc, ENT_QUOTES, 'UTF-8') : null, 'pr'=>$price, 'v'=>$isVeg,
+                 'sz'=>dm_encode_menu_sizes($sizes), 'b'=>$isBest, 'rec'=>$isRec]
             );
-            echo json_encode(['ok'=>true, 'id'=>$newId, 'category_id'=>$catId, 'name'=>$name, 'portion'=>$portion, 'price'=>$price, 'veg'=>$isVeg]);
+            echo json_encode(['ok'=>true, 'id'=>(int)$newId, 'category_id'=>$catId, 'name'=>$name, 'portion'=>$portion, 'description'=>$desc, 'price'=>$price, 'veg'=>$isVeg, 'is_bestseller'=>$isBest, 'is_recommended'=>$isRec, 'sizes'=>$sizes ?? []], JSON_UNESCAPED_UNICODE);
         } else {
             echo json_encode(['ok'=>false, 'err'=>'Fill all item fields (category, name, price).']);
         }
@@ -202,21 +285,161 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    if ($action === 'update_item_inline') {
+        header('Content-Type: application/json');
+        $itemId = (int)($_POST['item_id'] ?? 0);
+        $item = $db->fetchOne('SELECT * FROM menu_items WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        if (!$item) {
+            echo json_encode(['ok'=>false, 'err'=>'Item not found.']);
+            exit;
+        }
+        $sets = [];
+        $params = ['i'=>$itemId, 'r'=>$rid];
+        $resp = ['ok'=>true, 'id'=>$itemId];
+
+        if (array_key_exists('name', $_POST)) {
+            $name = trim((string)$_POST['name']);
+            if ($name === '') { echo json_encode(['ok'=>false, 'err'=>'Item name is required.']); exit; }
+            $sets[] = 'name=:n';
+            $params['n'] = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
+            $resp['name'] = $name;
+        }
+        if (array_key_exists('portion_info', $_POST)) {
+            $portion = trim((string)$_POST['portion_info']);
+            $sets[] = 'portion_info=:p';
+            $params['p'] = htmlspecialchars($portion, ENT_QUOTES, 'UTF-8');
+            $resp['portion'] = $portion;
+        }
+        if (array_key_exists('description', $_POST)) {
+            $desc = trim((string)$_POST['description']);
+            $sets[] = 'description=:d';
+            $params['d'] = $desc !== '' ? htmlspecialchars($desc, ENT_QUOTES, 'UTF-8') : null;
+            $resp['description'] = $desc;
+        }
+        if (array_key_exists('price', $_POST)) {
+            $price = (float)$_POST['price'];
+            if ($price <= 0) { echo json_encode(['ok'=>false, 'err'=>'Price must be greater than 0.']); exit; }
+            $sets[] = 'price=:pr';
+            $params['pr'] = $price;
+            $resp['price'] = $price;
+        }
+        if (array_key_exists('is_veg', $_POST)) {
+            $veg = !empty($_POST['is_veg']) ? 1 : 0;
+            $sets[] = 'is_veg=:v';
+            $params['v'] = $veg;
+            $resp['veg'] = $veg;
+        }
+        if (array_key_exists('is_available', $_POST)) {
+            $avail = !empty($_POST['is_available']) ? 1 : 0;
+            $sets[] = 'is_available=:av';
+            $params['av'] = $avail;
+            $resp['is_available'] = $avail;
+        }
+        if (array_key_exists('is_bestseller', $_POST)) {
+            $best = !empty($_POST['is_bestseller']) ? 1 : 0;
+            $sets[] = 'is_bestseller=:b';
+            $params['b'] = $best;
+            $resp['is_bestseller'] = $best;
+        }
+        if (array_key_exists('is_recommended', $_POST)) {
+            $rec = !empty($_POST['is_recommended']) ? 1 : 0;
+            $sets[] = 'is_recommended=:rec';
+            $params['rec'] = $rec;
+            $resp['is_recommended'] = $rec;
+        }
+        if (array_key_exists('sizes_json', $_POST)) {
+            $sizes = dm_normalize_menu_sizes($_POST['sizes_json']);
+            $sets[] = 'sizes_json=:sz';
+            $params['sz'] = dm_encode_menu_sizes($sizes);
+            $resp['sizes'] = $sizes ?? [];
+        }
+        if (empty($sets)) {
+            echo json_encode($resp);
+            exit;
+        }
+        $db->execute('UPDATE menu_items SET ' . implode(', ', $sets) . ' WHERE id=:i AND restaurant_id=:r', $params);
+        echo json_encode($resp, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if ($action === 'toggle_recommended') {
+        header('Content-Type: application/json');
+        $itemId = (int)($_POST['item_id'] ?? 0);
+        $db->execute('UPDATE menu_items SET is_recommended = CASE WHEN is_recommended = 1 THEN 0 ELSE 1 END WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        $item = $db->fetchOne('SELECT is_recommended FROM menu_items WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        echo json_encode(['ok'=>true, 'is_recommended'=>(int)($item['is_recommended'] ?? 0)]);
+        exit;
+    }
+
+    if ($action === 'toggle_veg') {
+        header('Content-Type: application/json');
+        $itemId = (int)($_POST['item_id'] ?? 0);
+        $db->execute('UPDATE menu_items SET is_veg = CASE WHEN is_veg = 1 THEN 0 ELSE 1 END WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        $item = $db->fetchOne('SELECT is_veg FROM menu_items WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        echo json_encode(['ok'=>true, 'is_veg'=>(int)($item['is_veg'] ?? 0)]);
+        exit;
+    }
+
+    if ($action === 'toggle_bestseller') {
+        header('Content-Type: application/json');
+        $itemId = (int)($_POST['item_id'] ?? 0);
+        $db->execute('UPDATE menu_items SET is_bestseller = CASE WHEN is_bestseller = 1 THEN 0 ELSE 1 END WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        $item = $db->fetchOne('SELECT is_bestseller FROM menu_items WHERE id=:i AND restaurant_id=:r', ['i'=>$itemId, 'r'=>$rid]);
+        echo json_encode(['ok'=>true, 'is_bestseller'=>(int)($item['is_bestseller'] ?? 0)]);
+        exit;
+    }
+
+    if ($action === 'apply_category_sizes') {
+        header('Content-Type: application/json');
+        $catId = (int)($_POST['category_id'] ?? 0);
+        $cat = $db->fetchOne('SELECT id FROM categories WHERE id=:c AND restaurant_id=:r', ['c'=>$catId, 'r'=>$rid]);
+        if (!$cat) {
+            echo json_encode(['ok'=>false, 'err'=>'Category not found.']);
+            exit;
+        }
+        $requested = array_values(array_filter(
+            array_map('trim', explode(',', strtoupper((string)($_POST['sizes'] ?? '')))),
+            fn($k) => in_array($k, ['S','M','L'], true)
+        ));
+        $catItems = $db->fetchAll('SELECT id, price, sizes_json FROM menu_items WHERE category_id=:c AND restaurant_id=:r', ['c'=>$catId, 'r'=>$rid]);
+        $updated = [];
+        foreach ($catItems as $ci) {
+            $existing = dm_decode_menu_sizes($ci['sizes_json'] ?? null);
+            $next = [];
+            foreach ($requested as $key) {
+                $price = (float)($existing[$key]['price'] ?? 0);
+                if ($price <= 0) $price = (float)$ci['price'];
+                if ($price <= 0) continue;
+                $next[$key] = [
+                    'price' => $price,
+                    'available' => (int)($existing[$key]['available'] ?? 1),
+                ];
+            }
+            $encoded = dm_encode_menu_sizes($next ?: null);
+            $db->execute('UPDATE menu_items SET sizes_json=:sz WHERE id=:i AND restaurant_id=:r', ['sz'=>$encoded, 'i'=>(int)$ci['id'], 'r'=>$rid]);
+            $updated[(int)$ci['id']] = $next;
+        }
+        echo json_encode(['ok'=>true, 'items'=>$updated], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     if ($action === 'edit_item') {
         header('Content-Type: application/json');
         $itemId  = (int)($_POST['item_id'] ?? 0);
         $name    = trim($_POST['name'] ?? '');
         $portion = trim($_POST['portion_info'] ?? '');
+        $desc    = trim((string)($_POST['description'] ?? ''));
         $price   = (float)($_POST['price'] ?? 0);
         $isVeg   = isset($_POST['is_veg']) ? 1 : 0;
 
         if ($itemId > 0 && $name !== '' && $price > 0) {
-            $db->execute('UPDATE menu_items SET name=:n, portion_info=:p, price=:pr, is_veg=:v WHERE id=:i AND restaurant_id=:r', [
+            $db->execute('UPDATE menu_items SET name=:n, portion_info=:p, description=:d, price=:pr, is_veg=:v WHERE id=:i AND restaurant_id=:r', [
                 'n'=>htmlspecialchars($name, ENT_QUOTES, 'UTF-8'),
                 'p'=>htmlspecialchars($portion, ENT_QUOTES, 'UTF-8'),
+                'd'=>$desc !== '' ? htmlspecialchars($desc, ENT_QUOTES, 'UTF-8') : null,
                 'pr'=>$price, 'v'=>$isVeg, 'i'=>$itemId, 'r'=>$rid
             ]);
-            echo json_encode(['ok'=>true, 'name'=>$name, 'portion'=>$portion, 'price'=>$price, 'veg'=>$isVeg]);
+            echo json_encode(['ok'=>true, 'name'=>$name, 'portion'=>$portion, 'description'=>$desc, 'price'=>$price, 'veg'=>$isVeg]);
         } else {
             echo json_encode(['ok'=>false]);
         }
@@ -255,6 +478,7 @@ $navItems = [
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Menu Builder</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
     <style>
@@ -327,6 +551,78 @@ $navItems = [
         .ph-cat-hd h3 { font-family:'DM Serif Display',Georgia,serif; font-size:12px; font-weight:400; }
         .ph-cat-n { font-size:7px; font-weight:700; padding:2px 6px; border-radius:14px; }
         .ph-cat-line { height:1px; margin:2px 10px 0; background:linear-gradient(90deg,transparent,rgba(0,0,0,.05),transparent); }
+        .ph-size-tag.hidden { display:none !important; }
+        .ph-sizes { display:inline-flex; align-items:center; gap:2px; margin-top:3px; }
+        .ph-sizes.hidden { display:none !important; }
+        .ph-size { display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:14px; padding:0 4.5px; border-radius:999px; border:1px solid #EAE4DD; background:rgba(255,255,255,.78); color:#9A9087; font-family:'Inter',system-ui,sans-serif; font-size:6.5px; font-weight:800; letter-spacing:.02em; line-height:1; }
+        .ph-size.active { background:<?= $themeHex ?>; border-color:<?= $themeHex ?>; color:#fff; box-shadow:0 1px 4px <?= $themeHex ?>38; }
+        .ph-sizes-m .ph-size { height:15px; min-width:17px; padding:0 5px; font-size:7px; }
+        .ph-best { display:inline-flex; align-items:center; gap:1px; padding:1.5px 4px; border-radius:999px; background:linear-gradient(135deg,#F59E0B,#F97316); color:#fff; font-family:'Inter',system-ui,sans-serif; font-size:5.5px; font-weight:800; letter-spacing:.03em; line-height:1.1; white-space:nowrap; box-shadow:0 2px 6px rgba(245,158,11,.35); flex-shrink:0; }
+        .ph-best.hidden { display:none !important; }
+
+        /* ═══ INLINE BUILDER UI ═══ */
+        .item-wrap { transition:background .18s ease; }
+        .item-wrap:hover { background:linear-gradient(90deg, rgba(0,0,0,.018), transparent 72%); }
+        .inline-name, .inline-portion { transition:border-color .15s, background .15s, box-shadow .15s; }
+        .inline-name:focus, .inline-portion:focus { box-shadow:0 0 0 3px <?= $themeHex ?>1c; }
+        .price-pill { transition:border-color .15s, background .15s, box-shadow .15s; }
+        .price-pill:focus-within { border-color:<?= $themeHex ?>55; background:#fff; box-shadow:0 0 0 3px <?= $themeHex ?>1a; }
+        .inline-price { -moz-appearance:textfield; appearance:textfield; }
+        .inline-price::-webkit-outer-spin-button, .inline-price::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+        .best-btn { display:inline-flex; align-items:center; gap:3px; height:24px; padding:0 7px; border-radius:8px; border:1.5px solid #E5E7EB; background:#fff; color:#9CA3AF; font-size:8.5px; font-weight:800; letter-spacing:.04em; white-space:nowrap; cursor:pointer; transition:all .18s ease; }
+        .best-btn svg { width:11px; height:11px; flex-shrink:0; }
+        .best-btn:hover { border-color:#FCD34D; background:#FFFBEB; color:#D97706; }
+        .best-btn.active { border-color:#F59E0B; background:linear-gradient(135deg,#F59E0B,#F97316); color:#fff; box-shadow:0 3px 10px rgba(245,158,11,.35); }
+        .rec-btn { display:inline-flex; align-items:center; gap:4px; height:24px; padding:0 7px; border-radius:8px; border:1.5px solid #E5E7EB; background:#fff; color:#9CA3AF; font-size:8.5px; font-weight:800; letter-spacing:.04em; white-space:nowrap; cursor:pointer; transition:all .18s ease; }
+        .rec-btn svg { width:11px; height:11px; flex-shrink:0; }
+        .rec-btn:hover { border-color:#FDE68A; background:#FFFBEB; color:#B45309; }
+        .rec-btn.active { border-color:#D97706; background:linear-gradient(135deg,#F59E0B,#D97706); color:#fff; box-shadow:0 3px 10px rgba(217,119,6,.32); }
+        @media (max-width: 720px) { .rec-btn .rec-lbl { display:none; } }
+        .sizes-btn { display:inline-flex; align-items:center; justify-content:center; height:24px; padding:0 7px; border-radius:8px; border:1.5px solid #E5E7EB; background:#fff; color:#9CA3AF; font-size:9px; font-weight:800; letter-spacing:.02em; white-space:nowrap; cursor:pointer; transition:all .18s ease; }
+        .sizes-btn:hover { border-color:#D1D5DB; background:#F9FAFB; color:#4B5563; }
+        .sizes-btn.active { border-color:<?= $themeHex ?>; background:<?= $themeHex ?>; color:#fff; box-shadow:0 3px 10px <?= $themeHex ?>45; }
+        .cat-sizes-select { height:28px; border-radius:8px; border:1.5px solid #E5E7EB; background:#fff; padding:0 24px 0 9px; font-size:10.5px; font-weight:700; color:#374151; outline:none; cursor:pointer; transition:all .18s ease; }
+        .cat-sizes-select:hover { border-color:#D1D5DB; }
+        .cat-sizes-select:focus { border-color:<?= $themeHex ?>; box-shadow:0 0 0 3px <?= $themeHex ?>1c; }
+        .btn-theme { background:linear-gradient(135deg, <?= $themeHex ?>, <?= $themeHex ?>cc); box-shadow:0 3px 10px <?= $themeHex ?>35; transition:all .18s ease; }
+        .btn-theme:hover { filter:brightness(1.08); transform:translateY(-1px); }
+        .btn-theme:active { transform:translateY(0); }
+        .item-sizes-panel { background:linear-gradient(180deg,#FAFAFF 0%, #F8FAFC 100%); }
+        .size-card { display:flex; flex-direction:column; gap:7px; padding:9px 10px; border-radius:12px; border:1.5px solid #E5E7EB; background:#fff; transition:all .18s ease; }
+        .size-card:focus-within { border-color:<?= $themeHex ?>55; box-shadow:0 4px 14px <?= $themeHex ?>16; }
+        .size-pill { position:relative; display:inline-flex; cursor:pointer; user-select:none; }
+        .size-pill input { position:absolute; opacity:0; pointer-events:none; }
+        .size-pill span { display:inline-flex; align-items:center; gap:5px; height:24px; padding:0 9px; border-radius:999px; border:1.5px solid #E5E7EB; background:#F9FAFB; color:#6B7280; font-size:10px; font-weight:800; transition:all .18s ease; white-space:nowrap; }
+        .size-pill span::before { content:''; width:7px; height:7px; border-radius:50%; background:#D1D5DB; transition:all .18s ease; }
+        .size-pill input:checked + span { border-color:<?= $themeHex ?>; background:<?= $themeHex ?>; color:#fff; box-shadow:0 3px 9px <?= $themeHex ?>40; }
+        .size-pill input:checked + span::before { background:#fff; }
+        .size-price { display:flex; align-items:center; gap:2px; height:30px; padding:0 8px; border-radius:9px; border:1.5px solid #E5E7EB; background:#fff; transition:all .18s ease; }
+        .size-price:focus-within { border-color:<?= $themeHex ?>; box-shadow:0 0 0 3px <?= $themeHex ?>18; }
+        .size-price .cur { font-size:10px; font-weight:800; color:<?= $themeHex ?>; opacity:.75; }
+        .size-price input { flex:1; min-width:0; width:100%; border:0; background:transparent; text-align:right; font-size:12px; font-weight:800; color:#111827; outline:none; -moz-appearance:textfield; appearance:textfield; }
+        .size-price input::-webkit-outer-spin-button, .size-price input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+        .sz-switch { -webkit-appearance:none; appearance:none; width:30px; height:17px; border-radius:999px; background:#E5E7EB; position:relative; cursor:pointer; transition:background .2s ease; flex-shrink:0; border:none; outline:none; }
+        .sz-switch::after { content:''; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.22); transition:transform .2s ease; }
+        .sz-switch:checked { background:linear-gradient(135deg,#10B981,#059669); }
+        .sz-switch:checked::after { transform:translateX(13px); }
+        .sz-label { font-size:9px; font-weight:800; color:#9CA3AF; transition:color .2s ease; }
+        .sz-switch:checked ~ .sz-label { color:#059669; }
+
+        /* ═══ VEG / NON-VEG TOGGLE ═══ */
+        .veg-btn { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 8px; border-radius:9px; border:1px solid #BBF7D0; background:#F0FDF4; color:#15803D; font-size:9px; font-weight:800; letter-spacing:.04em; transition:all .18s ease; cursor:pointer; white-space:nowrap; }
+        .veg-btn:hover { transform:translateY(-1px); box-shadow:0 4px 10px -4px rgba(21,128,61,.35); }
+        .veg-btn:active { transform:scale(.96); }
+        .veg-dot { width:11px; height:11px; border:1.5px solid currentColor; border-radius:3px; display:inline-flex; align-items:center; justify-content:center; flex:none; }
+        .veg-dot::after { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
+        .veg-btn.is-nonveg { border-color:#FECACA; background:#FEF2F2; color:#DC2626; }
+        .veg-btn.is-nonveg:hover { box-shadow:0 4px 10px -4px rgba(220,38,38,.35); }
+        .veg-btn.is-nonveg .veg-dot::after { width:0; height:0; border-radius:0; background:transparent; border-left:3px solid transparent; border-right:3px solid transparent; border-bottom:5px solid currentColor; }
+
+        .veg-opt { display:inline-flex; align-items:center; gap:6px; border:1px solid transparent; background:transparent; color:#6B7280; cursor:pointer; }
+        .veg-opt[data-veg="0"] .veg-dot::after { width:0; height:0; border-radius:0; background:transparent; border-left:3px solid transparent; border-right:3px solid transparent; border-bottom:5px solid currentColor; }
+        .veg-opt:hover { color:#374151; }
+        .veg-opt.active[data-veg="1"] { background:#DCFCE7; color:#15803D; border-color:#BBF7D0; box-shadow:0 2px 6px -2px rgba(21,128,61,.25); }
+        .veg-opt.active[data-veg="0"] { background:#FEE2E2; color:#DC2626; border-color:#FECACA; box-shadow:0 2px 6px -2px rgba(220,38,38,.25); }
     </style>
 </head>
 <body class="bg-gray-50" style="--t:<?= $themeHex ?>">
@@ -467,6 +763,30 @@ $navItems = [
                                     </button>
                             </div>
                         </div>
+                        <?php
+                            $catSizeSelected = 'S,M,L';
+                            if (!empty($catItems)) {
+                                $catSizeSets = [];
+                                foreach ($catItems as $ci) {
+                                    $catSizeSets[] = implode(',', array_keys(dm_decode_menu_sizes($ci['sizes_json'] ?? null)));
+                                }
+                                if (count(array_unique($catSizeSets)) === 1) $catSizeSelected = $catSizeSets[0];
+                            }
+                        ?>
+                        <div class="flex flex-wrap items-center gap-2 px-4 sm:px-5 py-1.5 border-b border-gray-100 bg-gradient-to-r from-gray-50/80 to-white">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400">Sizes for whole category:</span>
+                            <select id="cat-sizes-<?= $cat['id'] ?>" class="cat-sizes-select" onchange="saveCategorySizes(<?= $cat['id'] ?>)">
+                                <option value="" <?= $catSizeSelected === '' ? 'selected' : '' ?>>Off</option>
+                                <option value="S,M,L" <?= $catSizeSelected === 'S,M,L' ? 'selected' : '' ?>>All → S/M/L</option>
+                                <option value="S,M" <?= $catSizeSelected === 'S,M' ? 'selected' : '' ?>>Small + Medium</option>
+                                <option value="S,L" <?= $catSizeSelected === 'S,L' ? 'selected' : '' ?>>Small + Large</option>
+                                <option value="M,L" <?= $catSizeSelected === 'M,L' ? 'selected' : '' ?>>Medium + Large</option>
+                                <option value="S" <?= $catSizeSelected === 'S' ? 'selected' : '' ?>>Small only</option>
+                                <option value="M" <?= $catSizeSelected === 'M' ? 'selected' : '' ?>>Medium only</option>
+                                <option value="L" <?= $catSizeSelected === 'L' ? 'selected' : '' ?>>Large only</option>
+                            </select>
+                            <span class="text-[9px] font-semibold text-gray-300">Auto-saved</span>
+                        </div>
 
                         <!-- Items -->
                         <div class="divide-y divide-gray-50" id="items-list-<?= $cat['id'] ?>">
@@ -475,32 +795,84 @@ $navItems = [
                             <?php endif; ?>
 
                             <?php foreach ($catItems as $item): ?>
-                                <div class="flex items-center justify-between px-4 sm:px-5 py-3 hover:bg-gray-50/50 transition group <?= !$item['is_available'] ? 'opacity-40' : '' ?>" id="item-row-<?= $item['id'] ?>">
-                                    <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                                        <div class="drag-handle item-drag-handle flex items-center justify-center w-5 h-5 rounded hover:bg-gray-200 transition text-gray-300 hover:text-gray-500 flex-shrink-0" title="Drag to reorder">
-                                            <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+                                <?php
+                                    $itemSizes = dm_decode_menu_sizes($item['sizes_json'] ?? null);
+                                    $itemIsBest = (int)($item['is_bestseller'] ?? 0) === 1;
+                                    $itemPriceNum = (float)$item['price'];
+                                ?>
+                                <div class="item-wrap group <?= !$item['is_available'] ? 'opacity-40' : '' ?>" id="item-row-<?= $item['id'] ?>">
+                                    <div class="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 hover:bg-gray-50/50 transition">
+                                        <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                                            <div class="drag-handle item-drag-handle flex items-center justify-center w-5 h-5 rounded hover:bg-gray-200 transition text-gray-300 hover:text-gray-500 flex-shrink-0" title="Drag to reorder">
+                                                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+                                            </div>
+                                            <div class="item-thumb flex-shrink-0 cursor-pointer" onclick="document.getElementById('item-img-input-<?= $item['id'] ?>').click()" title="Change image">
+                                                <?php if (!empty($item['image_url'])): ?>
+                                                    <img src="<?= htmlspecialchars($item['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover border border-gray-100" loading="lazy">
+                                                <?php else: ?>
+                                                    <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl border border-dashed border-gray-200 flex items-center justify-center text-gray-300 hover:text-gray-500">
+                                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z"/></svg>
+                                                    </div>
+                                                <?php endif; ?>
+                                            </div>
+                                            <input type="file" accept="image/*" class="hidden" id="item-img-input-<?= $item['id'] ?>" onchange="uploadRowImage(<?= $item['id'] ?>,this)">
+                                            <div class="min-w-0 flex-1">
+                                                <input type="text" value="<?= htmlspecialchars($item['name'], ENT_QUOTES, 'UTF-8') ?>" id="item-name-<?= $item['id'] ?>" class="inline-name w-full min-w-0 rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xs sm:text-sm font-semibold text-gray-900 hover:border-gray-200 focus:border-gray-400 focus:bg-white focus:outline-none" placeholder="Item name" onchange="saveItemField(<?= $item['id'] ?>,'name',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                                                <input type="text" value="<?= htmlspecialchars($item['portion_info'] ?? '', ENT_QUOTES, 'UTF-8') ?>" id="item-portion-<?= $item['id'] ?>" class="inline-portion w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[10px] sm:text-xs text-gray-500 hover:border-gray-200 focus:border-gray-400 focus:bg-white focus:outline-none" placeholder="Short · 5 kcal" onchange="saveItemField(<?= $item['id'] ?>,'portion_info',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                                                <input type="text" value="<?= htmlspecialchars($item['description'] ?? '', ENT_QUOTES, 'UTF-8') ?>" id="item-desc-<?= $item['id'] ?>" class="inline-portion w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[10px] sm:text-xs text-gray-400 hover:border-gray-200 focus:border-gray-400 focus:bg-white focus:outline-none" placeholder="Description (optional)" onchange="saveItemField(<?= $item['id'] ?>,'description',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                                            </div>
                                         </div>
-                                        <?php if (!empty($item['image_url'])): ?>
-                                            <img src="<?= htmlspecialchars($item['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover flex-shrink-0 border border-gray-100" loading="lazy">
-                                        <?php else: ?>
-                                            <?php if ($item['is_veg']): ?><div class="veg flex-shrink-0"><i></i></div><?php else: ?><div class="nonveg flex-shrink-0"><i></i></div><?php endif; ?>
-                                        <?php endif; ?>
-                                        <div class="min-w-0">
-                                            <p class="text-xs sm:text-sm font-semibold text-gray-900 truncate" id="item-name-<?= $item['id'] ?>"><?= htmlspecialchars($item['name'], ENT_QUOTES, 'UTF-8') ?></p>
-                                            <p class="text-[10px] sm:text-xs text-gray-500 truncate" id="item-portion-<?= $item['id'] ?>"><?= htmlspecialchars($item['portion_info'] ?? '', ENT_QUOTES, 'UTF-8') ?></p>
+                                        <div class="flex items-center gap-1.5 sm:gap-2 flex-none">
+                                            <?php $itemVeg = (int)($item['is_veg'] ?? 1) === 1; ?>
+                                            <button type="button" id="item-veg-<?= $item['id'] ?>" onclick="toggleVeg(<?= $item['id'] ?>,this)" class="veg-btn <?= $itemVeg ? 'is-veg' : 'is-nonveg' ?>" title="Toggle Veg / Non-veg" aria-label="Toggle Veg / Non-veg" aria-pressed="<?= $itemVeg ? 'true' : 'false' ?>">
+                                                <span class="veg-dot"></span><span class="veg-txt"><?= $itemVeg ? 'VEG' : 'NON-VEG' ?></span>
+                                            </button>
+                                            <?php $itemRec = (int)($item['is_recommended'] ?? 0) === 1; ?>
+                                            <button type="button" id="item-rec-<?= $item['id'] ?>" onclick="toggleRecommended(<?= $item['id'] ?>,this)" class="rec-btn <?= $itemRec ? 'active' : '' ?>" title="Recommended by the chef" aria-label="Recommended by the chef" aria-pressed="<?= $itemRec ? 'true' : 'false' ?>">
+                                                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg><span class="rec-lbl">CHEF</span>
+                                            </button>
+                                            <button type="button" id="item-star-<?= $item['id'] ?>" onclick="toggleBestseller(<?= $item['id'] ?>,this)" class="best-btn <?= $itemIsBest ? 'active' : '' ?>" title="Mark as BESTSELLER" aria-label="Bestseller">
+                                                <svg fill="currentColor" viewBox="0 0 20 20"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.286 3.958a1 1 0 00.95.69h4.162c.969 0 1.371 1.24.588 1.81l-3.368 2.446a1 1 0 00-.364 1.118l1.287 3.957c.3.922-.755 1.688-1.54 1.118l-3.368-2.446a1 1 0 00-1.176 0l-3.368 2.446c-.784.57-1.838-.196-1.539-1.118l1.287-3.957a1 1 0 00-.364-1.118L1.977 9.385c-.783-.57-.38-1.81.588-1.81h4.162a1 1 0 00.95-.69l1.286-3.958z"/></svg>
+                                                <span>BESTSELLER</span>
+                                            </button>
+                                            <span class="price-pill inline-flex h-7 items-center gap-0.5 rounded-lg border border-gray-200 bg-white px-1.5">
+                                                <span class="text-[10px] sm:text-[11px] font-bold" style="color:<?= $themeHex ?>"><?= htmlspecialchars($sym, ENT_QUOTES, 'UTF-8') ?></span>
+                                                <input type="number" step="0.01" min="0" value="<?= $itemPriceNum == (int)$itemPriceNum ? (int)$itemPriceNum : $itemPriceNum ?>" id="item-price-<?= $item['id'] ?>" class="inline-price w-11 sm:w-14 rounded-md border-0 bg-transparent px-0.5 py-0.5 text-right text-xs font-bold focus:outline-none" style="color:<?= $themeHex ?>" onchange="saveItemField(<?= $item['id'] ?>,'price',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                                            </span>
+                                            <button type="button" id="item-sizes-btn-<?= $item['id'] ?>" onclick="toggleSizesPanel(<?= $item['id'] ?>)" class="sizes-btn <?= $itemSizes ? 'active' : '' ?>" title="S/M/L sizes">S/M/L</button>
+                                            <button onclick="toggleAvail(<?= $item['id'] ?>,this)" class="w-8 h-[18px] sm:w-9 sm:h-5 rounded-full transition <?= $item['is_available'] ? 'bg-emerald-500' : 'bg-gray-300' ?>" title="<?= $item['is_available'] ? 'Available' : 'Unavailable' ?>">
+                                                <span class="block w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white shadow-sm transition" style="transform:translateX(<?= $item['is_available'] ? '14px' : '2px' ?>)"></span>
+                                            </button>
+                                            <button onclick="deleteItem(<?= $item['id'] ?>,<?= $item['category_id'] ?>)" class="text-gray-400 hover:text-rose-500 transition opacity-0 group-hover:opacity-100" title="Delete">
+                                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                                            </button>
                                         </div>
                                     </div>
-                                    <div class="flex items-center gap-2 sm:gap-3 flex-none">
-                                        <span class="text-xs sm:text-sm font-bold whitespace-nowrap" style="color:<?= $themeHex ?>" id="item-price-<?= $item['id'] ?>"><?= htmlspecialchars(dm_money($item['price'], $restaurant), ENT_QUOTES, 'UTF-8') ?></span>
-                                        <button onclick="toggleAvail(<?= $item['id'] ?>,this)" class="w-8 h-[18px] sm:w-9 sm:h-5 rounded-full transition <?= $item['is_available'] ? 'bg-green-500' : 'bg-gray-300' ?>" title="<?= $item['is_available'] ? 'Available' : 'Unavailable' ?>">
-                                            <span class="block w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white shadow-sm transition" style="transform:translateX(<?= $item['is_available'] ? '14px' : '2px' ?>)"></span>
-                                        </button>
-                                        <button onclick='openEditItem(ITEM_DATA[<?= $item['id'] ?>])' class="text-gray-400 hover:text-gray-700 transition opacity-0 group-hover:opacity-100" title="Edit">
-                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                                        </button>
-                                        <button onclick="deleteItem(<?= $item['id'] ?>,<?= $item['category_id'] ?>)" class="text-gray-400 hover:text-red-500 transition opacity-0 group-hover:opacity-100" title="Delete">
-                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
-                                        </button>
+                                    <div class="item-sizes-panel hidden border-t border-gray-100 px-4 sm:px-5 py-3" id="item-sizes-panel-<?= $item['id'] ?>">
+                                        <div class="mb-2.5 flex items-center justify-between gap-2">
+                                            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400">Item sizes</span>
+                                            <span class="text-[9px] font-semibold text-gray-300">Auto-saved</span>
+                                        </div>
+                                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                            <?php foreach (dm_menu_size_labels() as $szKey => $szLabel): $szRow = $itemSizes[$szKey] ?? null; ?>
+                                                <div class="size-card">
+                                                    <div class="flex items-center justify-between gap-2">
+                                                        <label class="size-pill">
+                                                            <input type="checkbox" data-size-en="<?= $szKey ?>" <?= $szRow ? 'checked' : '' ?>>
+                                                            <span><?= $szLabel ?></span>
+                                                        </label>
+                                                        <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                                                            <input type="checkbox" data-size-av="<?= $szKey ?>" <?= $szRow && !empty($szRow['available']) ? 'checked' : '' ?> class="sz-switch">
+                                                            <span class="sz-label">Available</span>
+                                                        </label>
+                                                    </div>
+                                                    <label class="size-price">
+                                                        <span class="cur"><?= htmlspecialchars($sym, ENT_QUOTES, 'UTF-8') ?></span>
+                                                        <input type="number" step="0.01" min="0" data-size-price="<?= $szKey ?>" value="<?= $szRow ? (float)$szRow['price'] : $itemPriceNum ?>">
+                                                    </label>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
                                     </div>
                                 </div>
                             <?php endforeach; ?>
@@ -514,8 +886,7 @@ $navItems = [
         <div class="hidden lg:flex w-[320px] xl:w-[360px] bg-gray-100 border-l border-gray-200 items-center justify-center flex-shrink-0 h-screen overflow-hidden">
             <div class="phone-frame relative" style="filter:drop-shadow(0 8px 30px rgba(0,0,0,0.15))">
                 <div class="absolute inset-0 bg-black rounded-[38px] p-[8px] shadow-2xl border-[2.5px] border-gray-800">
-                    <div class="absolute top-2 left-1/2 -translate-x-1/2 w-[80px] h-[20px] bg-black rounded-full z-10"></div>
-                    <div class="phone-screen bg-[#FAF7F5] h-full rounded-[30px] overflow-y-auto relative" id="preview-phone">
+                    <div class="phone-screen bg-[#FAF7F5] h-full rounded-[30px] overflow-y-auto relative hidden" id="preview-phone">
                         <div class="relative px-3 pt-8 pb-4 ph-hero-grad">
                             <div class="inline-flex items-center gap-1 bg-white/15 backdrop-blur-sm rounded-full px-2 py-0.5 mb-2 border border-white/10">
                                 <span class="w-1 h-1 rounded-full bg-green-400"></span>
@@ -572,18 +943,33 @@ $navItems = [
                                                     <div class="no-photo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>
                                                 <?php endif; ?>
                                             </div>
+                                            <?php
+                                            $itBest = !empty($it['is_bestseller']);
+                                            $itSizes = dm_decode_menu_sizes($it['sizes_json'] ?? null);
+                                            $itSizeAvail = array_filter($itSizes, fn($s) => !empty($s['available']) && (float)($s['price'] ?? 0) > 0);
+                                            $itSizeKeys = array_keys($itSizeAvail);
+                                            $itDisplayPrice = $itSizeKeys ? (float)$itSizeAvail[$itSizeKeys[0]]['price'] : (float)$it['price'];
+                                            $itSizesHtml = '';
+                                            foreach ($itSizeKeys as $si => $szK) {
+                                                $itSizesHtml .= '<span class="ph-size' . ($si === 0 ? ' active' : '') . '">' . htmlspecialchars((string)$szK, ENT_QUOTES, 'UTF-8') . '</span>';
+                                            }
+                                            ?>
                                             <div class="ph-card-body">
                                                 <div>
-                                                    <p class="ph-card-title" id="ph-item-name-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                    <div class="flex items-start justify-between gap-1">
+                                                        <p class="ph-card-title" id="ph-item-name-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                        <span class="ph-best <?= $itBest ? '' : 'hidden' ?>" id="ph-item-best-<?= $it['id'] ?>">★ BESTSELLER</span>
+                                                    </div>
                                                     <div class="ph-card-line"></div>
                                                     <?php if (!empty($it['portion_info'])): ?>
                                                         <p class="ph-card-sub" id="ph-item-portion-<?= $it['id'] ?>"><?= htmlspecialchars($it['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
                                                     <?php endif; ?>
+                                                    <span class="ph-sizes <?= $itSizeKeys ? '' : 'hidden' ?>" id="ph-item-sizes-<?= $it['id'] ?>"><?= $itSizesHtml ?></span>
                                                 </div>
                                                 <div class="ph-card-foot">
                                                     <div class="ph-price">
                                                         <span class="sym"><?= $sym ?></span>
-                                                        <span class="val" id="ph-item-price-<?= $it['id'] ?>"><?= number_format((float)$it['price'], 0) ?></span>
+                                                        <span class="val" id="ph-item-price-<?= $it['id'] ?>"><?= number_format($itDisplayPrice, 0) ?></span>
                                                     </div>
                                                     <div class="ph-action-wrap">
                                                         <button type="button" class="ph-btn-add" style="background:<?= $themeHex ?>" onclick="openAddItem(<?= $cat['id'] ?>)">
@@ -603,6 +989,12 @@ $navItems = [
                             <?php endif; ?>
                         </div>
                     </div>
+                    <div class="relative h-full w-full rounded-[30px] overflow-hidden bg-[#fdfbf8]" data-preview-wrap>
+                        <iframe id="builderPreviewFrame"
+                                src="/public_menu.php?slug=<?= rawurlencode((string)($restaurant['slug'] ?? '')) ?>&embed=1"
+                                title="Live menu preview" loading="eager" onload="fitBuilderPreviewFrames()"
+                                class="block w-full h-full border-0"></iframe>
+                    </div>
                 </div>
             </div>
         </div>
@@ -615,8 +1007,7 @@ $navItems = [
     <button onclick="togglePreview()" class="absolute top-4 right-4 z-10 p-2 rounded-full bg-white shadow-md"><svg class="w-5 h-5 text-gray-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
     <div class="relative flex-shrink-0" style="width:320px; height:min(600px, calc(100vh - 80px));">
         <div class="absolute inset-0 bg-black rounded-[42px] p-[11px] shadow-2xl border-[3px] border-gray-800">
-            <div class="absolute top-0 left-1/2 -translate-x-1/2 w-[110px] h-[26px] bg-black rounded-b-2xl z-10"></div>
-            <div class="phone-screen bg-[#FAF7F5] h-full rounded-[32px] overflow-y-auto relative" id="preview-phone-mobile">
+            <div class="phone-screen bg-[#FAF7F5] h-full rounded-[32px] overflow-y-auto relative hidden" id="preview-phone-mobile">
                 <div class="relative px-3 pt-8 pb-4 ph-hero-grad" style="background:linear-gradient(165deg, <?= $themeHex ?> 0%, <?= $themeHex ?>bb 50%, <?= $themeHex ?>77 100%)">
                     <div class="inline-flex items-center gap-1 bg-white/15 backdrop-blur-sm rounded-full px-2 py-0.5 mb-2 border border-white/10">
                         <span class="w-1 h-1 rounded-full bg-green-400"></span>
@@ -673,18 +1064,33 @@ $navItems = [
                                             <div class="no-photo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>
                                         <?php endif; ?>
                                     </div>
+                                    <?php
+                                    $itBest = !empty($it['is_bestseller']);
+                                    $itSizes = dm_decode_menu_sizes($it['sizes_json'] ?? null);
+                                    $itSizeAvail = array_filter($itSizes, fn($s) => !empty($s['available']) && (float)($s['price'] ?? 0) > 0);
+                                    $itSizeKeys = array_keys($itSizeAvail);
+                                    $itDisplayPrice = $itSizeKeys ? (float)$itSizeAvail[$itSizeKeys[0]]['price'] : (float)$it['price'];
+                                    $itSizesHtml = '';
+                                    foreach ($itSizeKeys as $si => $szK) {
+                                        $itSizesHtml .= '<span class="ph-size' . ($si === 0 ? ' active' : '') . '">' . htmlspecialchars((string)$szK, ENT_QUOTES, 'UTF-8') . '</span>';
+                                    }
+                                    ?>
                                     <div class="ph-card-body" style="padding:10px 11px 9px 12px">
                                         <div>
-                                            <p class="ph-card-title" style="font-size:13px" id="ph-item-name-m-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                            <div class="flex items-start justify-between gap-1">
+                                                <p class="ph-card-title" style="font-size:13px" id="ph-item-m-name-<?= $it['id'] ?>"><?= htmlspecialchars($it['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                <span class="ph-best <?= $itBest ? '' : 'hidden' ?>" id="ph-item-m-best-<?= $it['id'] ?>" style="font-size:6.5px">★ BESTSELLER</span>
+                                            </div>
                                             <div class="ph-card-line" style="width:24px"></div>
                                             <?php if (!empty($it['portion_info'])): ?>
-                                                <p class="ph-card-sub" style="font-size:9px" id="ph-item-portion-m-<?= $it['id'] ?>"><?= htmlspecialchars($it['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                <p class="ph-card-sub" style="font-size:9px" id="ph-item-m-portion-<?= $it['id'] ?>"><?= htmlspecialchars($it['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
                                             <?php endif; ?>
+                                            <span class="ph-sizes ph-sizes-m <?= $itSizeKeys ? '' : 'hidden' ?>" id="ph-item-m-sizes-<?= $it['id'] ?>"><?= $itSizesHtml ?></span>
                                         </div>
                                         <div class="ph-card-foot">
                                             <div class="ph-price" style="font-size:13px">
                                                 <span class="sym"><?= $sym ?></span>
-                                                <span class="val" id="ph-item-price-m-<?= $it['id'] ?>"><?= number_format((float)$it['price'], 0) ?></span>
+                                                <span class="val" id="ph-item-m-price-<?= $it['id'] ?>"><?= number_format($itDisplayPrice, 0) ?></span>
                                             </div>
                                             <div class="ph-action-wrap">
                                                 <button type="button" class="ph-btn-add" style="background:<?= $themeHex ?>;padding:5px 10px 5px 8px;font-size:8px" onclick="openAddItem(<?= $cat['id'] ?>)">
@@ -700,6 +1106,12 @@ $navItems = [
                         </div>
                     <?php endforeach; ?>
                 </div>
+            </div>
+            <div class="relative h-full w-full rounded-[32px] overflow-hidden bg-[#fdfbf8]" data-preview-wrap>
+                <iframe id="builderPreviewFrameM"
+                        src="/public_menu.php?slug=<?= rawurlencode((string)($restaurant['slug'] ?? '')) ?>&embed=1"
+                        title="Live menu preview" loading="eager" onload="fitBuilderPreviewFrames()"
+                        class="block w-full h-full border-0"></iframe>
             </div>
         </div>
     </div>
@@ -735,14 +1147,42 @@ $navItems = [
             <input type="text" name="item_name" required placeholder="e.g. Cappuccino" class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 mb-3">
             <label class="block text-xs font-semibold text-gray-700 mb-1.5">Portion / Info</label>
             <input type="text" name="item_portion" placeholder="e.g. Medium · 120 kcal" class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 mb-3">
+            <label class="block text-xs font-semibold text-gray-700 mb-1.5">Description (optional)</label>
+            <textarea name="item_description" rows="2" maxlength="500" placeholder="Short description shown on the menu" class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 mb-3 resize-none"></textarea>
             <div class="grid grid-cols-2 gap-3">
                 <div>
                     <label class="block text-xs font-semibold text-gray-700 mb-1.5">Price (<?= $sym ?>)</label>
                     <input type="number" name="item_price" step="0.01" min="0" required placeholder="0.00" class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
                 </div>
                 <div class="flex items-end pb-1">
-                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="item_veg" value="1" checked class="w-4 h-4 rounded border-gray-300"><span class="text-sm text-gray-700">Veg</span></label>
+                    <div class="w-full">
+                        <label class="block text-xs font-semibold text-gray-700 mb-1.5">Diet</label>
+                        <input type="hidden" name="item_veg" id="add-item-veg-input" value="1">
+                        <div class="inline-flex w-full rounded-xl border border-gray-200 bg-gray-50 p-1 gap-1" id="add-veg-seg">
+                            <button type="button" data-veg="1" class="veg-opt active flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-bold transition">
+                                <span class="veg-dot"></span> Veg
+                            </button>
+                            <button type="button" data-veg="0" class="veg-opt flex-1 justify-center px-3 py-1.5 rounded-lg text-xs font-bold transition">
+                                <span class="veg-dot"></span> Non-veg
+                            </button>
+                        </div>
+                    </div>
                 </div>
+            </div>
+            <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="item_bestseller" value="1" class="w-4 h-4 rounded border-gray-300">
+                    <span class="text-sm text-gray-700">★ Bestseller</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="item_recommended" value="1" class="w-4 h-4 rounded border-gray-300">
+                    <span class="text-sm text-gray-700">Chef recommended</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="hidden" name="item_sizes_enabled" value="0">
+                    <input type="checkbox" name="item_sizes_enabled" value="1" checked class="w-4 h-4 rounded border-gray-300">
+                    <span class="text-sm text-gray-700">S/M/L sizes</span>
+                </label>
             </div>
             <div class="mt-3">
                 <label class="block text-xs font-semibold text-gray-700 mb-1.5">Image (optional)</label>
@@ -760,47 +1200,6 @@ $navItems = [
             <div class="flex gap-3 mt-5">
                 <button type="button" onclick="closeModal('add-item')" class="flex-1 border border-gray-300 rounded-xl py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition">Cancel</button>
                 <button type="submit" class="flex-1 bg-gray-900 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-gray-800 transition">Add Item</button>
-            </div>
-        </form>
-    </div>
-</div>
-
-<!-- Edit Item -->
-<div id="modal-edit-item" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
-    <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
-        <h3 class="text-base font-bold text-gray-900 mb-4">Edit Menu Item</h3>
-        <form id="form-edit-item" onsubmit="submitEditItem(event)">
-            <input type="hidden" name="action" value="edit_item">
-            <input type="hidden" name="item_id" id="edit-item-id" value="">
-            <label class="block text-xs font-semibold text-gray-700 mb-1.5">Item Name</label>
-            <input type="text" name="name" id="edit-item-name" required class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 mb-3">
-            <label class="block text-xs font-semibold text-gray-700 mb-1.5">Portion / Info</label>
-            <input type="text" name="portion_info" id="edit-item-portion" class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 mb-3">
-            <div class="grid grid-cols-2 gap-3">
-                <div>
-                    <label class="block text-xs font-semibold text-gray-700 mb-1.5">Price (<?= $sym ?>)</label>
-                    <input type="number" name="price" id="edit-item-price" step="0.01" min="0" required class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
-                </div>
-                <div class="flex items-end pb-1">
-                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_veg" id="edit-item-veg" value="1" class="w-4 h-4 rounded border-gray-300"><span class="text-sm text-gray-700">Veg</span></label>
-                </div>
-            </div>
-            <div class="mt-3">
-                <label class="block text-xs font-semibold text-gray-700 mb-1.5">Image (optional)</label>
-                <div class="flex items-center gap-3">
-                    <label class="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-gray-300 hover:border-gray-400 cursor-pointer transition" id="edit-item-img-label">
-                        <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z"/></svg>
-                        <span class="text-xs text-gray-500">Choose image</span>
-                        <input type="file" name="item_image" accept="image/*" class="hidden" id="edit-item-img-input" onchange="previewEditImage(this)">
-                    </label>
-                    <div id="edit-item-img-preview" class="w-14 h-14 rounded-xl overflow-hidden border border-gray-200 flex-shrink-0 hidden">
-                        <img src="" alt="" class="w-full h-full object-cover">
-                    </div>
-                </div>
-            </div>
-            <div class="flex gap-3 mt-5">
-                <button type="button" onclick="closeModal('edit-item')" class="flex-1 border border-gray-300 rounded-xl py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition">Cancel</button>
-                <button type="submit" class="flex-1 bg-gray-900 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-gray-800 transition">Save Changes</button>
             </div>
         </form>
     </div>
@@ -832,6 +1231,34 @@ const PLACE_LABEL = <?= json_encode($placeLabel) ?>;
 const LOGO_URL = <?= json_encode($restaurant['logo_url'] ?? '') ?>;
 const ADDR = <?= json_encode($restaurant['address']) ?>;
 const PROMO = <?= json_encode($promo) ?>;
+const SLUG = <?= json_encode((string)($restaurant['slug'] ?? '')) ?>;
+let _pvTimer = null;
+function fitBuilderPreviewFrames() {
+    document.querySelectorAll('[data-preview-wrap]').forEach(wrap => {
+        const frame = wrap.querySelector('iframe');
+        if (!frame) return;
+        const w = wrap.clientWidth, h = wrap.clientHeight;
+        if (!w || !h) return;
+        const vw = 390, scale = w / vw;
+        frame.style.width = vw + 'px';
+        frame.style.height = Math.round(h / scale) + 'px';
+        frame.style.transformOrigin = 'top left';
+        frame.style.transform = 'scale(' + scale + ')';
+    });
+}
+window.addEventListener('resize', fitBuilderPreviewFrames);
+window.addEventListener('load', fitBuilderPreviewFrames);
+function refreshBuilderPreview() {
+    clearTimeout(_pvTimer);
+    _pvTimer = setTimeout(() => {
+        const base = '/public_menu.php?slug=' + encodeURIComponent(SLUG) + '&embed=1&t=' + Date.now();
+        ['builderPreviewFrame', 'builderPreviewFrameM'].forEach(id => {
+            const f = document.getElementById(id);
+            if (f) f.src = base;
+        });
+        fitBuilderPreviewFrames();
+    }, 300);
+}
 const ITEM_DATA = {};
 <?php foreach ($items as $it): ?>
 ITEM_DATA[<?= (int)$it['id'] ?>] = <?= json_encode($it, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
@@ -844,7 +1271,17 @@ function toggleSidebar() {
 function togglePreview() {
     document.getElementById('preview-overlay').classList.toggle('open');
     document.getElementById('preview-drawer').classList.toggle('open');
+    setTimeout(fitBuilderPreviewFrames, 60);
 }
+
+document.addEventListener('click', function(e) {
+    const opt = e.target.closest ? e.target.closest('#add-veg-seg .veg-opt') : null;
+    if (!opt) return;
+    const val = opt.dataset.veg === '1' ? '1' : '0';
+    const inp = document.getElementById('add-item-veg-input');
+    if (inp) inp.value = val;
+    document.querySelectorAll('#add-veg-seg .veg-opt').forEach(b => b.classList.toggle('active', b === opt));
+});
 function openModal(id)   { document.getElementById('modal-'+id).classList.remove('hidden'); }
 function closeModal(id)  { document.getElementById('modal-'+id).classList.add('hidden'); }
 
@@ -892,17 +1329,6 @@ function previewAddImage(input) {
         r.readAsDataURL(input.files[0]);
     }
 }
-function previewEditImage(input) {
-    const prev = document.getElementById('edit-item-img-preview');
-    if (input.files && input.files[0]) {
-        const err = validateImg(input.files[0]);
-        if (err) { input.value=''; showImgError(err); return; }
-        const r = new FileReader();
-        r.onload = e => { prev.querySelector('img').src=e.target.result; prev.classList.remove('hidden'); };
-        r.readAsDataURL(input.files[0]);
-    }
-}
-
 async function uploadItemImage(itemId, file) {
     const err = validateImg(file);
     if (err) { showImgError(err); return {ok:false}; }
@@ -912,6 +1338,7 @@ async function uploadItemImage(itemId, file) {
     const r = await fetch('',{method:'POST',body:fd,credentials:'same-origin'});
     const d = await r.json();
     if (!d.ok) showImgError(d.err||'Upload failed.');
+    if (d.ok) refreshBuilderPreview();
     return d;
 }
 
@@ -919,7 +1346,9 @@ async function uploadItemImage(itemId, file) {
 async function postAJAX(fd) {
     fd.append('_token', CSRF_TOKEN);
     const r = await fetch('',{method:'POST',body:fd,credentials:'same-origin'});
-    return await r.json();
+    const d = await r.json();
+    if (d && d.ok) refreshBuilderPreview();
+    return d;
 }
 
 // ══════════════════════════════════════
@@ -940,16 +1369,26 @@ function phItemCard(it, size) {
         ? `<img src="${it.image_url}" alt="" loading="lazy">`
         : `<div class="no-photo"><svg width="${m?20:16}" height="${m?20:16}" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>`;
     const portion = it.portion_info ? `<p class="ph-card-sub" style="${subSize}" id="${pfx}portion-${it.id}">${esc(it.portion_info)}</p>` : '';
+    const isBest = parseInt(it.is_bestseller || 0) === 1;
+    const szObj = normalizeSizes(it.sizes || it.sizes_json);
+    const szKeys = Object.keys(szObj).filter(k => szObj[k] && Number(szObj[k].available));
+    const sizePills = szKeys.map((k, i) => `<span class="ph-size${i === 0 ? ' active' : ''}">${esc(k)}</span>`).join('');
+    const sizeTag = `<span class="ph-sizes${m ? ' ph-sizes-m' : ''} ${szKeys.length ? '' : 'hidden'}" id="${pfx}sizes-${it.id}">${sizePills}</span>`;
+    const displayPrice = szKeys.length ? Number(szObj[szKeys[0]].price) : Number(it.price);
     return `<div class="ph-card" id="${pfx}${it.id}" data-ph-id="${it.id}" data-id="${it.id}" data-name="${esc(it.name)}" data-price="${Number(it.price)}">
         <div class="ph-card-img" style="${imgW}">${hasImg}</div>
         <div class="ph-card-body" style="${bodyPad}">
             <div>
-                <p class="ph-card-title" style="${titleSize}" id="${pfx}name-${it.id}">${esc(it.name)}</p>
+                <div class="flex items-start justify-between gap-1">
+                    <p class="ph-card-title" style="${titleSize}" id="${pfx}name-${it.id}">${esc(it.name)}</p>
+                    <span class="ph-best ${isBest ? '' : 'hidden'}" id="${pfx}best-${it.id}" style="${m?'font-size:6.5px':''}">★ BESTSELLER</span>
+                </div>
                 <div class="ph-card-line" style="${lineWidth}"></div>
                 ${portion}
+                ${sizeTag}
             </div>
             <div class="ph-card-foot">
-                <div class="ph-price" style="${priceSize}"><span class="sym">${SYM}</span><span class="val" id="${pfx}price-${it.id}">${Number(it.price).toFixed(0)}</span></div>
+                <div class="ph-price" style="${priceSize}"><span class="sym">${SYM}</span><span class="val" id="${pfx}price-${it.id}">${displayPrice.toFixed(0)}</span></div>
                 <div class="ph-action-wrap">
                     <button type="button" class="ph-btn-add" style="background:${THEME};${btnStyle}" onclick="openAddItem(${it.category_id})">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16m8-8H4"/></svg>
@@ -962,6 +1401,261 @@ function phItemCard(it, size) {
 }
 
 function esc(s) { const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+
+function normalizeSizes(raw) {
+    if (!raw) return {};
+    let obj = raw;
+    if (typeof raw === 'string') {
+        try { obj = JSON.parse(raw); } catch (e) { return {}; }
+    }
+    if (!obj || typeof obj !== 'object') return {};
+    const out = {};
+    ['S','M','L'].forEach(k => {
+        const v = obj[k];
+        if (!v || Number(v.price) <= 0) return;
+        out[k] = { price: Number(v.price), available: Number(v.available) ? 1 : 0 };
+    });
+    return out;
+}
+
+function previewSizePillsHtml(keys) {
+    return keys.map((k, i) => `<span class="ph-size${i === 0 ? ' active' : ''}">${esc(k)}</span>`).join('');
+}
+
+function updatePreviewSizesAndPrice(id, sizesRaw, basePrice) {
+    const norm = normalizeSizes(sizesRaw);
+    const availKeys = Object.keys(norm).filter(k => norm[k] && Number(norm[k].available));
+    const shownPrice = availKeys.length ? Number(norm[availKeys[0]].price) : (Number(basePrice) || 0);
+    const pills = previewSizePillsHtml(availKeys);
+    ['ph-item-', 'ph-item-m-'].forEach(pfx => {
+        const tag = document.getElementById(pfx + 'sizes-' + id);
+        if (tag) {
+            tag.innerHTML = pills;
+            tag.classList.toggle('hidden', availKeys.length === 0);
+        }
+        const pr = document.getElementById(pfx + 'price-' + id);
+        if (pr) pr.textContent = shownPrice.toFixed(0);
+    });
+}
+
+function syncSizesUI(id) {
+    const item = ITEM_DATA[id] || {};
+    const sizes = normalizeSizes(item.sizes || item.sizes_json);
+    const keys = Object.keys(sizes);
+    const panel = document.getElementById('item-sizes-panel-' + id);
+    if (panel) {
+        panel.querySelectorAll('[data-size-en]').forEach(cb => {
+            const k = cb.dataset.sizeEn;
+            cb.checked = !!sizes[k];
+            const priceEl = panel.querySelector('[data-size-price="' + k + '"]');
+            const avEl = panel.querySelector('[data-size-av="' + k + '"]');
+            if (priceEl) priceEl.value = sizes[k] ? sizes[k].price : (Number(item.price) || 0);
+            if (avEl) avEl.checked = sizes[k] ? !!sizes[k].available : false;
+        });
+    }
+    const btn = document.getElementById('item-sizes-btn-' + id);
+    if (btn) btn.classList.toggle('active', keys.length > 0);
+    updatePreviewSizesAndPrice(id, sizes, item.price);
+}
+
+async function toggleSizesPanel(id) {
+    const panel = document.getElementById('item-sizes-panel-' + id);
+    if (!panel) return;
+    const item = ITEM_DATA[id] || {};
+    const enabledBoxes = Array.prototype.slice.call(panel.querySelectorAll('[data-size-en]'));
+    const currentlyEnabled = Object.keys(normalizeSizes(item.sizes || item.sizes_json)).length > 0
+        || enabledBoxes.some(cb => cb.checked);
+    const itemPrice = Number(item.price) || 0;
+
+    if (currentlyEnabled) {
+        enabledBoxes.forEach(cb => { cb.checked = false; });
+        panel.querySelectorAll('[data-size-av]').forEach(av => { av.checked = false; });
+        panel.classList.add('hidden');
+        await saveItemSizes(id);
+        showToast('Sizes disabled');
+        return;
+    }
+
+    enabledBoxes.forEach(cb => {
+        cb.checked = true;
+        const k = cb.dataset.sizeEn;
+        const priceEl = panel.querySelector('[data-size-price="' + k + '"]');
+        const avEl = panel.querySelector('[data-size-av="' + k + '"]');
+        if (priceEl && !(Number(priceEl.value) > 0)) priceEl.value = itemPrice > 0 ? itemPrice : 1;
+        if (avEl) avEl.checked = true;
+    });
+    panel.classList.remove('hidden');
+    await saveItemSizes(id);
+    showToast('Sizes enabled');
+}
+
+async function saveItemField(id, field, value, inputEl) {
+    const fd = new FormData();
+    fd.append('action', 'update_item_inline');
+    fd.append('item_id', id);
+    fd.append(field, value);
+    const d = await postAJAX(fd);
+    if (!d.ok) {
+        showToast(d.err || 'Update failed');
+        if (inputEl && ITEM_DATA[id]) {
+            if (field === 'name') inputEl.value = ITEM_DATA[id].name || '';
+            if (field === 'portion_info') inputEl.value = ITEM_DATA[id].portion_info || '';
+            if (field === 'price') inputEl.value = ITEM_DATA[id].price || 0;
+        }
+        return;
+    }
+    if (!ITEM_DATA[id]) ITEM_DATA[id] = {};
+    if (field === 'name') {
+        ITEM_DATA[id].name = d.name;
+        updatePreviewItem(id, { name: d.name });
+    } else if (field === 'portion_info') {
+        ITEM_DATA[id].portion_info = d.portion;
+        updatePreviewItem(id, { portion: d.portion });
+    } else if (field === 'description') {
+        ITEM_DATA[id].description = d.description || '';
+        updatePreviewItem(id, { description: d.description || '' });
+    } else if (field === 'price') {
+        ITEM_DATA[id].price = Number(d.price);
+        updatePreviewItem(id, { price: d.price });
+    }
+    if (inputEl) inputEl.blur();
+    showToast('Saved');
+}
+
+async function saveItemSizes(id) {
+    const panel = document.getElementById('item-sizes-panel-' + id);
+    if (!panel) return;
+    const payload = {};
+    panel.querySelectorAll('[data-size-en]').forEach(cb => {
+        const k = cb.dataset.sizeEn;
+        if (!cb.checked) return;
+        const priceEl = panel.querySelector('[data-size-price="' + k + '"]');
+        const avEl = panel.querySelector('[data-size-av="' + k + '"]');
+        const price = Number(priceEl ? priceEl.value : 0);
+        if (price > 0) payload[k] = { price: price, available: avEl && avEl.checked ? 1 : 0 };
+    });
+    const fd = new FormData();
+    fd.append('action', 'update_item_inline');
+    fd.append('item_id', id);
+    fd.append('sizes_json', Object.keys(payload).length ? JSON.stringify(payload) : '');
+    const d = await postAJAX(fd);
+    if (!d.ok) { showToast(d.err || 'Sizes update failed'); return; }
+    if (!ITEM_DATA[id]) ITEM_DATA[id] = {};
+    ITEM_DATA[id].sizes = d.sizes || {};
+    ITEM_DATA[id].sizes_json = Object.keys(d.sizes || {}).length ? JSON.stringify(d.sizes) : '';
+    syncSizesUI(id);
+    showToast('Sizes saved');
+}
+
+async function saveCategorySizes(catId) {
+    const sel = document.getElementById('cat-sizes-' + catId);
+    const sizes = sel ? sel.value : '';
+    const fd = new FormData();
+    fd.append('action', 'apply_category_sizes');
+    fd.append('category_id', catId);
+    fd.append('sizes', sizes);
+    const d = await postAJAX(fd);
+    if (!d.ok) { showToast(d.err || 'Category sizes update failed'); return; }
+    Object.keys(d.items || {}).forEach(id => {
+        if (!ITEM_DATA[id]) ITEM_DATA[id] = {};
+        ITEM_DATA[id].sizes = d.items[id] || {};
+        ITEM_DATA[id].sizes_json = Object.keys(d.items[id] || {}).length ? JSON.stringify(d.items[id]) : '';
+        syncSizesUI(id);
+    });
+    showToast('Category sizes saved');
+}
+
+const sizeSaveTimers = {};
+document.addEventListener('change', function(e) {
+    const panel = e.target.closest ? e.target.closest('.item-sizes-panel') : null;
+    if (!panel) return;
+    if (!e.target.matches('[data-size-en], [data-size-av]')) return;
+    const id = parseInt((panel.id || '').replace('item-sizes-panel-', ''), 10);
+    if (!id) return;
+    if (e.target.matches('[data-size-en]') && e.target.checked) {
+        const card = e.target.closest('.size-card');
+        const av = card ? card.querySelector('[data-size-av]') : null;
+        if (av && !av.checked) av.checked = true;
+    }
+    saveItemSizes(id);
+});
+document.addEventListener('input', function(e) {
+    if (!e.target.matches || !e.target.matches('[data-size-price]')) return;
+    const panel = e.target.closest('.item-sizes-panel');
+    if (!panel) return;
+    const id = parseInt((panel.id || '').replace('item-sizes-panel-', ''), 10);
+    if (!id) return;
+    clearTimeout(sizeSaveTimers[id]);
+    sizeSaveTimers[id] = setTimeout(() => saveItemSizes(id), 500);
+});
+
+async function toggleBestseller(id, btn) {
+    const fd = new FormData();
+    fd.append('action', 'toggle_bestseller');
+    fd.append('item_id', id);
+    const d = await postAJAX(fd);
+    if (!d.ok) { showToast(d.err || 'Update failed'); return; }
+    const active = !!d.is_bestseller;
+    if (!ITEM_DATA[id]) ITEM_DATA[id] = {};
+    ITEM_DATA[id].is_bestseller = active ? 1 : 0;
+    if (btn) btn.classList.toggle('active', active);
+    ['ph-item-', 'ph-item-m-'].forEach(pfx => {
+        const el = document.getElementById(pfx + 'best-' + id);
+        if (el) el.classList.toggle('hidden', !active);
+    });
+    showToast(active ? 'Marked as BESTSELLER' : 'Removed from bestsellers');
+}
+
+async function toggleRecommended(id, btn) {
+    const fd = new FormData();
+    fd.append('action', 'toggle_recommended');
+    fd.append('item_id', id);
+    const d = await postAJAX(fd);
+    if (!d.ok) { showToast(d.err || 'Update failed'); return; }
+    const active = !!d.is_recommended;
+    if (!ITEM_DATA[id]) ITEM_DATA[id] = {};
+    ITEM_DATA[id].is_recommended = active ? 1 : 0;
+    if (btn) {
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    showToast(active ? 'Recommended by the chef' : 'Removed from chef recommendations');
+}
+
+async function toggleVeg(id, btn) {
+    const fd = new FormData();
+    fd.append('action', 'toggle_veg');
+    fd.append('item_id', id);
+    const d = await postAJAX(fd);
+    if (!d.ok) { showToast(d.err || 'Update failed'); return; }
+    const isVeg = !!d.is_veg;
+    if (!ITEM_DATA[id]) ITEM_DATA[id] = {};
+    ITEM_DATA[id].is_veg = isVeg ? 1 : 0;
+    if (btn) {
+        btn.classList.toggle('is-veg', isVeg);
+        btn.classList.toggle('is-nonveg', !isVeg);
+        btn.setAttribute('aria-pressed', isVeg ? 'true' : 'false');
+        const t = btn.querySelector('.veg-txt');
+        if (t) t.textContent = isVeg ? 'VEG' : 'NON-VEG';
+    }
+    showToast(isVeg ? 'Marked as Veg' : 'Marked as Non-veg');
+}
+
+async function uploadRowImage(itemId, input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const d = await uploadItemImage(itemId, file);
+    input.value = '';
+    if (!d.ok) return;
+    if (!ITEM_DATA[itemId]) ITEM_DATA[itemId] = {};
+    ITEM_DATA[itemId].image_url = d.url;
+    const thumb = document.querySelector('#item-row-' + itemId + ' .item-thumb');
+    if (thumb) {
+        thumb.innerHTML = `<img src="${esc(d.url)}" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover border border-gray-100" loading="lazy">`;
+    }
+    updatePreviewItem(itemId, { image_url: d.url });
+    showToast('Image updated');
+}
 
 function insertPreviewItem(it) {
     ['','m-'].forEach((pfx,idx) => {
@@ -1007,10 +1701,45 @@ function updatePreviewItem(id, data) {
     ['ph-item-','ph-item-m-'].forEach(pfx => {
         const el = document.getElementById(pfx+id);
         if (!el) return;
-        if (data.name) { const n = el.querySelector('[id$="name-'+id+'"]'); if(n) n.textContent = data.name; }
-        if (data.portion !== undefined) { const p = el.querySelector('[id$="portion-'+id+'"]'); if(p) p.textContent = data.portion || ''; }
-        if (data.price) { const pr = el.querySelector('[id$="price-'+id+'"]'); if(pr) pr.textContent = SYM+Number(data.price).toFixed(0); }
-        if (data.image_url) { const img = el.querySelector('img'); if(img) img.src=data.image_url; }
+        if (data.name !== undefined) { const n = el.querySelector('[id$="name-'+id+'"]'); if(n) n.textContent = data.name; }
+        if (data.portion !== undefined) {
+            let p = el.querySelector('[id$="portion-'+id+'"]');
+            if (!p && data.portion) {
+                p = document.createElement('p');
+                p.className = 'ph-card-sub';
+                p.id = pfx + 'portion-' + id;
+                const line = el.querySelector('.ph-card-line');
+                if (line) line.insertAdjacentElement('afterend', p);
+            }
+            if (p) {
+                p.textContent = data.portion || '';
+                p.classList.toggle('hidden', !data.portion);
+            }
+        }
+        if (data.price !== undefined) {
+            const item = ITEM_DATA[id] || {};
+            const szNorm = normalizeSizes(item.sizes || item.sizes_json);
+            const szAvail = Object.keys(szNorm).filter(k => szNorm[k] && Number(szNorm[k].available));
+            const shownPrice = szAvail.length ? Number(szNorm[szAvail[0]].price) : Number(data.price);
+            const pr = el.querySelector('[id$="price-'+id+'"]');
+            if (pr) pr.textContent = shownPrice.toFixed(0);
+        }
+        if (data.image_url) {
+            const img = el.querySelector('.ph-card-img img');
+            if (img) img.src = data.image_url;
+            else {
+                const holder = el.querySelector('.ph-card-img');
+                if (holder) holder.innerHTML = `<img src="${esc(data.image_url)}" alt="" loading="lazy">`;
+            }
+        }
+        if (data.sizes !== undefined || data.sizes_json !== undefined) {
+            const item = ITEM_DATA[id] || {};
+            updatePreviewSizesAndPrice(id, data.sizes !== undefined ? data.sizes : data.sizes_json, item.price);
+        }
+        if (data.is_bestseller !== undefined) {
+            const b = document.getElementById(pfx + 'best-' + id);
+            if (b) b.classList.toggle('hidden', !Number(data.is_bestseller));
+        }
     });
 }
 
@@ -1049,6 +1778,20 @@ function newCatHTML(d) {
                 <button onclick="openAddItem(${d.id})" class="inline-flex items-center gap-1 text-[11px] sm:text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 transition"><svg class="w-3 h-3 sm:w-3.5 sm:h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg><span class="hidden sm:inline">Add Item</span><span class="sm:hidden">Add</span></button>
                 <button onclick="deleteCategory(${d.id})" class="text-gray-400 hover:text-red-500 transition p-1" title="Delete"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg></button>
             </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 px-4 sm:px-5 py-1.5 border-b border-gray-100 bg-gradient-to-r from-gray-50/80 to-white">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400">Sizes for whole category:</span>
+            <select id="cat-sizes-${d.id}" class="cat-sizes-select" onchange="saveCategorySizes(${d.id})">
+                <option value="">Off</option>
+                <option value="S,M,L">All → S/M/L</option>
+                <option value="S,M">Small + Medium</option>
+                <option value="S,L">Small + Large</option>
+                <option value="M,L">Medium + Large</option>
+                <option value="S">Small only</option>
+                <option value="M">Medium only</option>
+                <option value="L">Large only</option>
+            </select>
+            <span class="text-[9px] font-semibold text-gray-300">Auto-saved</span>
         </div>
         <div class="divide-y divide-gray-50" id="items-list-${d.id}"></div>
     </div>`;
@@ -1122,8 +1865,13 @@ async function submitAddItem(e) {
             const imgR = await uploadItemImage(d.id, file);
             if (imgR.ok) d.image_url = imgR.url;
         }
+        d.sizes = normalizeSizes(d.sizes);
+        d.portion_info = d.portion || '';
+        d.description = d.description || '';
+        d.is_bestseller = Number(d.is_bestseller) ? 1 : 0;
+        d.is_recommended = Number(d.is_recommended) ? 1 : 0;
         // Add to item data map
-        ITEM_DATA[d.id] = {id:d.id, category_id:Number(d.category_id), restaurant_id:0, name:d.name, portion_info:d.portion||'', price:Number(d.price), is_veg:d.veg, is_available:1, image_url:d.image_url||null};
+        ITEM_DATA[d.id] = {id:d.id, category_id:Number(d.category_id), restaurant_id:0, name:d.name, portion_info:d.portion||'', description:d.description||'', price:Number(d.price), is_veg:d.veg, is_available:1, image_url:d.image_url||null, is_bestseller:d.is_bestseller, is_recommended:d.is_recommended, sizes:d.sizes, sizes_json:Object.keys(d.sizes).length?JSON.stringify(d.sizes):''};
         closeModal('add-item');
         // Add to builder list
         const list = document.getElementById('items-list-'+d.category_id);
@@ -1135,29 +1883,82 @@ async function submitAddItem(e) {
         // Update count badge
         updateCatCount(d.category_id, 1);
         form.reset();
+        const vegInp = document.getElementById('add-item-veg-input');
+        if (vegInp) vegInp.value = '1';
+        document.querySelectorAll('#add-veg-seg .veg-opt').forEach(b => b.classList.toggle('active', b.dataset.veg === '1'));
         showToast('Item added');
     }
 }
 
 function newItemRowHTML(d) {
-    const imgHtml = d.image_url ? `<img src="${esc(d.image_url)}" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover flex-shrink-0 border border-gray-100" loading="lazy">` :
-        (d.veg ? '<div class="veg flex-shrink-0"><i></i></div>' : '<div class="nonveg flex-shrink-0"><i></i></div>');
-    return `<div class="flex items-center justify-between px-4 sm:px-5 py-3 hover:bg-gray-50/50 transition group" id="item-row-${d.id}">
-        <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-            <div class="drag-handle item-drag-handle flex items-center justify-center w-5 h-5 rounded hover:bg-gray-200 transition text-gray-300 hover:text-gray-500 flex-shrink-0" title="Drag to reorder">
-                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+    const sizesObj = normalizeSizes(d.sizes || d.sizes_json);
+    const sizeKeys = Object.keys(sizesObj);
+    const isBest = Number(d.is_bestseller) === 1;
+    const priceNum = Number(d.price) || 0;
+    const priceVal = priceNum === Math.floor(priceNum) ? priceNum : priceNum;
+    const thumbHtml = d.image_url
+        ? `<img src="${esc(d.image_url)}" alt="" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover border border-gray-100" loading="lazy">`
+        : `<div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl border border-dashed border-gray-200 flex items-center justify-center text-gray-300 hover:text-gray-500"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5a2.25 2.25 0 002.25-2.25V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z"/></svg></div>`;
+    const sizeRows = [['S','Small'],['M','Medium'],['L','Large']].map(([k,label]) => {
+        const sz = sizesObj[k];
+        const val = sz ? sz.price : priceNum;
+        return `<div class="size-card">
+            <div class="flex items-center justify-between gap-2">
+                <label class="size-pill">
+                    <input type="checkbox" data-size-en="${k}" ${sz ? 'checked' : ''}>
+                    <span>${label}</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input type="checkbox" data-size-av="${k}" ${sz && sz.available ? 'checked' : ''} class="sz-switch">
+                    <span class="sz-label">Available</span>
+                </label>
             </div>
-            ${imgHtml}
-            <div class="min-w-0">
-                <p class="text-xs sm:text-sm font-semibold text-gray-900 truncate" id="item-name-${d.id}">${esc(d.name)}</p>
-                <p class="text-[10px] sm:text-xs text-gray-500 truncate" id="item-portion-${d.id}">${esc(d.portion||'')}</p>
+            <label class="size-price">
+                <span class="cur">${esc(SYM)}</span>
+                <input type="number" step="0.01" min="0" data-size-price="${k}" value="${val}">
+            </label>
+        </div>`;
+    }).join('');
+    return `<div class="item-wrap group" id="item-row-${d.id}">
+        <div class="flex items-center justify-between gap-2 px-4 sm:px-5 py-3">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                <div class="drag-handle item-drag-handle flex items-center justify-center w-5 h-5 rounded hover:bg-gray-200 transition text-gray-300 hover:text-gray-500 flex-shrink-0" title="Drag to reorder">
+                    <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+                </div>
+                <div class="item-thumb flex-shrink-0 cursor-pointer" onclick="document.getElementById('item-img-input-${d.id}').click()" title="Change image">${thumbHtml}</div>
+                <input type="file" accept="image/*" class="hidden" id="item-img-input-${d.id}" onchange="uploadRowImage(${d.id},this)">
+                <div class="min-w-0 flex-1">
+                    <input type="text" value="${esc(d.name)}" id="item-name-${d.id}" class="inline-name w-full min-w-0 rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xs sm:text-sm font-semibold text-gray-900 hover:border-gray-200 focus:border-gray-400 focus:bg-white focus:outline-none" placeholder="Item name" onchange="saveItemField(${d.id},'name',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                    <input type="text" value="${esc(d.portion || '')}" id="item-portion-${d.id}" class="inline-portion w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[10px] sm:text-xs text-gray-500 hover:border-gray-200 focus:border-gray-400 focus:bg-white focus:outline-none" placeholder="Short · 5 kcal" onchange="saveItemField(${d.id},'portion_info',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                    <input type="text" value="${esc(d.description || '')}" id="item-desc-${d.id}" class="inline-portion w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[10px] sm:text-xs text-gray-400 hover:border-gray-200 focus:border-gray-400 focus:bg-white focus:outline-none" placeholder="Description (optional)" onchange="saveItemField(${d.id},'description',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                </div>
+            </div>
+            <div class="flex items-center gap-1.5 sm:gap-2 flex-none">
+                <button type="button" id="item-veg-${d.id}" onclick="toggleVeg(${d.id},this)" class="veg-btn ${Number(d.veg) === 1 ? 'is-veg' : 'is-nonveg'}" title="Toggle Veg / Non-veg" aria-label="Toggle Veg / Non-veg" aria-pressed="${Number(d.veg) === 1 ? 'true' : 'false'}">
+                    <span class="veg-dot"></span><span class="veg-txt">${Number(d.veg) === 1 ? 'VEG' : 'NON-VEG'}</span>
+                </button>
+                <button type="button" id="item-rec-${d.id}" onclick="toggleRecommended(${d.id},this)" class="rec-btn ${Number(d.is_recommended) === 1 ? 'active' : ''}" title="Recommended by the chef" aria-label="Recommended by the chef" aria-pressed="${Number(d.is_recommended) === 1 ? 'true' : 'false'}">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg><span class="rec-lbl">CHEF</span>
+                </button>
+                <button type="button" id="item-star-${d.id}" onclick="toggleBestseller(${d.id},this)" class="best-btn ${isBest ? 'active' : ''}" title="Mark as BESTSELLER" aria-label="Bestseller">
+                    <svg fill="currentColor" viewBox="0 0 20 20"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.286 3.958a1 1 0 00.95.69h4.162c.969 0 1.371 1.24.588 1.81l-3.368 2.446a1 1 0 00-.364 1.118l1.287 3.957c.3.922-.755 1.688-1.54 1.118l-3.368-2.446a1 1 0 00-1.176 0l-3.368 2.446c-.784.57-1.838-.196-1.539-1.118l1.287-3.957a1 1 0 00-.364-1.118L1.977 9.385c-.783-.57-.38-1.81.588-1.81h4.162a1 1 0 00.95-.69l1.286-3.958z"/></svg>
+                    <span>BESTSELLER</span>
+                </button>
+                <span class="price-pill inline-flex h-7 items-center gap-0.5 rounded-lg border border-gray-200 bg-white px-1.5">
+                    <span class="text-[10px] sm:text-[11px] font-bold" style="color:${THEME}">${esc(SYM)}</span>
+                    <input type="number" step="0.01" min="0" value="${priceVal}" id="item-price-${d.id}" class="inline-price w-11 sm:w-14 rounded-md border-0 bg-transparent px-0.5 py-0.5 text-right text-xs font-bold focus:outline-none" style="color:${THEME}" onchange="saveItemField(${d.id},'price',this.value,this)" onkeydown="if(event.key==='Enter'){this.blur()}">
+                </span>
+                <button type="button" id="item-sizes-btn-${d.id}" onclick="toggleSizesPanel(${d.id})" class="sizes-btn ${sizeKeys.length ? 'active' : ''}" title="S/M/L sizes">S/M/L</button>
+                <button onclick="toggleAvail(${d.id},this)" class="w-8 h-[18px] sm:w-9 sm:h-5 rounded-full bg-emerald-500 transition" title="Available"><span class="block w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white shadow-sm transition" style="transform:translateX(14px)"></span></button>
+                <button onclick="deleteItem(${d.id},${d.category_id})" class="text-gray-400 hover:text-rose-500 transition opacity-0 group-hover:opacity-100" title="Delete"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
             </div>
         </div>
-        <div class="flex items-center gap-2 sm:gap-3 flex-none">
-            <span class="text-xs sm:text-sm font-bold whitespace-nowrap" style="color:${THEME}" id="item-price-${d.id}">${SYM}${Number(d.price).toFixed(0)}</span>
-            <button onclick="toggleAvail(${d.id},this)" class="w-8 h-[18px] sm:w-9 sm:h-5 rounded-full bg-green-500 transition" title="Available"><span class="block w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white shadow-sm transition" style="transform:translateX(14px)"></span></button>
-            <button onclick='openEditItem(ITEM_DATA[${d.id}])' class="text-gray-400 hover:text-gray-700 transition opacity-0 group-hover:opacity-100" title="Edit"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg></button>
-            <button onclick="deleteItem(${d.id},${d.category_id})" class="text-gray-400 hover:text-red-500 transition opacity-0 group-hover:opacity-100" title="Delete"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+        <div class="item-sizes-panel hidden border-t border-gray-100 px-4 sm:px-5 py-3" id="item-sizes-panel-${d.id}">
+            <div class="mb-2.5 flex items-center justify-between gap-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400">Item sizes</span>
+                <span class="text-[9px] font-semibold text-gray-300">Auto-saved</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${sizeRows}</div>
         </div>
     </div>`;
 }
@@ -1172,62 +1973,6 @@ function updateCatCount(catId, delta) {
         const h = document.getElementById(pfx+catId);
         if (h && h.nextElementSibling) h.nextElementSibling.textContent = Math.max(0,(parseInt(h.nextElementSibling.textContent)||0)+delta);
     });
-}
-
-// ══════════════════════════════════════
-//  EDIT ITEM
-// ══════════════════════════════════════
-function openEditItem(item) {
-    document.getElementById('edit-item-id').value    = item.id;
-    document.getElementById('edit-item-name').value  = item.name;
-    document.getElementById('edit-item-portion').value = item.portion_info || '';
-    document.getElementById('edit-item-price').value = item.price;
-    document.getElementById('edit-item-veg').checked = parseInt(item.is_veg) === 1;
-    const prev = document.getElementById('edit-item-img-preview');
-    if (item.image_url) { prev.querySelector('img').src=item.image_url; prev.classList.remove('hidden'); }
-    else { prev.classList.add('hidden'); prev.querySelector('img').src=''; }
-    document.getElementById('edit-item-img-input').value = '';
-    openModal('edit-item');
-}
-
-async function submitEditItem(e) {
-    e.preventDefault();
-    const form = document.getElementById('form-edit-item');
-    const fd = new FormData(form);
-    const imgInput = document.getElementById('edit-item-img-input');
-    const file = imgInput.files[0];
-    const d = await postAJAX(fd);
-    if (d.ok) {
-        const id = fd.get('item_id');
-        // Update item data map
-        if (ITEM_DATA[id]) {
-            ITEM_DATA[id].name = d.name;
-            ITEM_DATA[id].portion_info = d.portion;
-            ITEM_DATA[id].price = Number(d.price);
-            ITEM_DATA[id].is_veg = d.veg;
-        }
-        // Update builder row
-        const n = document.getElementById('item-name-'+id); if(n) n.textContent = d.name;
-        const p = document.getElementById('item-portion-'+id); if(p) p.textContent = d.portion;
-        const pr = document.getElementById('item-price-'+id); if(pr) pr.textContent = SYM+Number(d.price).toFixed(0);
-        if (file) {
-            const imgR = await uploadItemImage(id, file);
-            if (imgR.ok) {
-                const rowImg = document.querySelector('#item-row-'+id+' img');
-                if (rowImg) rowImg.src = imgR.url;
-                else {
-                    const vegEl = document.querySelector('#item-row-'+id+' .veg, #item-row-'+id+' .nonveg');
-                    if (vegEl) { const img=document.createElement('img'); img.src=imgR.url; img.alt=''; img.className='w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover flex-shrink-0 border border-gray-100'; img.loading='lazy'; vegEl.replaceWith(img); }
-                }
-                if (ITEM_DATA[id]) ITEM_DATA[id].image_url = imgR.url;
-                d.image_url = imgR.url;
-            }
-        }
-        // Update preview
-        updatePreviewItem(id, {name:d.name, portion:d.portion, price:d.price, image_url:d.image_url});
-        closeModal('edit-item');
-        showToast('Item updated');
-    }
 }
 
 // ══════════════════════════════════════
@@ -1259,11 +2004,11 @@ async function toggleAvail(itemId, btn) {
         const dot = btn.querySelector('span');
         if (d.is_available) {
             btn.classList.remove('bg-gray-300');
-            btn.classList.add('bg-green-500');
+            btn.classList.add('bg-emerald-500');
             dot.style.transform = 'translateX(14px)';
             btn.title = 'Available';
         } else {
-            btn.classList.remove('bg-green-500');
+            btn.classList.remove('bg-emerald-500');
             btn.classList.add('bg-gray-300');
             dot.style.transform = 'translateX(2px)';
             btn.title = 'Unavailable';
@@ -1353,7 +2098,11 @@ document.querySelectorAll('[id^="modal-"]').forEach(m => {
 
                     // If moved to a different category
                     if (fromCatId !== toCatId) {
-                        postAJAX(JSON.stringify({action:'move_item', item_id: itemId, new_category_id: toCatId}));
+                        const mv = new FormData();
+                        mv.append('action', 'move_item');
+                        mv.append('item_id', itemId);
+                        mv.append('new_category_id', toCatId);
+                        postAJAX(mv);
                         // Update category counts
                         updateCatCount(parseInt(fromCatId), -1);
                         updateCatCount(parseInt(toCatId), 1);
@@ -1396,6 +2145,7 @@ async function postAJAX_order(type, ids) {
     try {
         await fetch('', { method: 'POST', body: fd, credentials: 'same-origin' });
     } catch(e) {}
+    refreshBuilderPreview();
 }
 
 function syncCategoryOrder() {

@@ -173,6 +173,7 @@ $navItems = [
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Orders</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

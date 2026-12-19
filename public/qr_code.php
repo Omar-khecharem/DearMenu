@@ -122,6 +122,7 @@ $activeNav = 'QR Code';
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – QR Codes</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
     <style>

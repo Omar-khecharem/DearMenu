@@ -30,6 +30,7 @@ CREATE TABLE restaurants (
     name            VARCHAR(150) NOT NULL,
     slug            VARCHAR(150) NOT NULL,
     address         TEXT NOT NULL,
+    google_maps_url VARCHAR(1000) NULL DEFAULT NULL,
     country         VARCHAR(50) NOT NULL DEFAULT 'India',
     region          VARCHAR(100) NULL DEFAULT NULL,
     currency_code   VARCHAR(10) NOT NULL DEFAULT 'INR',
@@ -43,6 +44,10 @@ CREATE TABLE restaurants (
     promo_active    BOOLEAN NOT NULL DEFAULT TRUE,
     promo_text      TEXT NULL,
     auto_load       BOOLEAN NOT NULL DEFAULT TRUE,
+    service_dine_in  TINYINT(1) NOT NULL DEFAULT 1,
+    service_takeaway TINYINT(1) NOT NULL DEFAULT 1,
+    service_delivery TINYINT(1) NOT NULL DEFAULT 1,
+    reviews_enabled  TINYINT(1) NOT NULL DEFAULT 1,
     logo_url        VARCHAR(500) NULL,
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_restaurants_slug (slug),
@@ -71,10 +76,14 @@ CREATE TABLE menu_items (
     restaurant_id INT UNSIGNED NOT NULL,
     name          VARCHAR(150) NOT NULL,
     portion_info  VARCHAR(100) NULL,
+    description   TEXT NULL,
     price         DECIMAL(10,2) NOT NULL,
     is_veg        BOOLEAN NOT NULL DEFAULT TRUE,
     is_available  BOOLEAN NOT NULL DEFAULT TRUE,
     image_url     VARCHAR(500) NULL,
+    sizes_json    LONGTEXT NULL,
+    is_bestseller TINYINT(1) NOT NULL DEFAULT 0,
+    is_recommended TINYINT(1) NOT NULL DEFAULT 0,
     sort_order    INT NOT NULL DEFAULT 0,
     CONSTRAINT fk_menu_items_category
         FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
@@ -111,6 +120,42 @@ CREATE TABLE orders (
     created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT fk_orders_restaurant
+        FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- 7. RESTAURANT ADS
+-- ------------------------------------------------------------
+CREATE TABLE restaurant_ads (
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    restaurant_id  INT UNSIGNED NOT NULL,
+    title          VARCHAR(120) NULL,
+    body           VARCHAR(255) NULL,
+    image_url      VARCHAR(500) NULL,
+    link_url       VARCHAR(500) NULL,
+    button_text    VARCHAR(40) NULL,
+    is_active      TINYINT(1) NOT NULL DEFAULT 1,
+    sort_order     INT NOT NULL DEFAULT 0,
+    created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_restaurant_ads_restaurant (restaurant_id),
+    CONSTRAINT fk_restaurant_ads_restaurant
+        FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- 8. RESTAURANT REVIEWS
+-- ------------------------------------------------------------
+CREATE TABLE restaurant_reviews (
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    restaurant_id  INT UNSIGNED NOT NULL,
+    customer_name  VARCHAR(60) NULL,
+    rating         TINYINT UNSIGNED NOT NULL DEFAULT 5,
+    comment        VARCHAR(1000) NULL,
+    table_number   INT UNSIGNED NULL,
+    is_hidden      TINYINT(1) NOT NULL DEFAULT 0,
+    created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_restaurant_reviews_restaurant (restaurant_id, is_hidden),
+    CONSTRAINT fk_restaurant_reviews_restaurant
         FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 

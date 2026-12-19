@@ -42,6 +42,7 @@ if ($slug === '') {
 
 try {
     $db = Database::getInstance();
+    dm_ensure_schema($db);
     $restaurant = $db->fetchOne(
         'SELECT id, name, slug, auto_load FROM restaurants WHERE slug = :slug LIMIT 1',
         ['slug' => $slug]

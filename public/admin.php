@@ -30,6 +30,7 @@ if (empty($_SESSION['admin_id'])) {
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>DearMenu – Admin Login</title>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+        <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
         <script src="https://cdn.tailwindcss.com"></script>
     </head>
     <body class="min-h-screen bg-gray-50 flex items-center justify-center px-4">
@@ -196,6 +197,7 @@ if (!in_array($tab, ['dashboard','users','restaurants','orders','settings'])) $t
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Admin Panel</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

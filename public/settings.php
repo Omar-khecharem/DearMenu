@@ -9,6 +9,7 @@ session_start();
 
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/config/locales.php';
+require_once __DIR__ . '/config/schema.php';
 
 // Generate CSRF token if not present
 if (empty($_SESSION['csrf_token'])) {
@@ -40,6 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $db = Database::getInstance();
+dm_ensure_schema($db);
 
 // ── Fetch restaurant ───────────────────────────────────
 $restaurant = $db->fetchOne(
@@ -54,6 +56,7 @@ if (!$restaurant) {
         'name'            => 'Starbucks India',
         'slug'            => 'starbucks-india',
         'address'         => 'Phoenix Marketcity, Kurla, Mumbai',
+        'google_maps_url' => null,
         'phone_number'    => '+91 98765 43210',
         'order_channel'   => 'whatsapp',
         'country'         => 'India',
@@ -164,6 +167,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
+    if ($action === 'update_google_maps') {
+        $mapsLink = trim((string)($_POST['google_maps_url'] ?? ''));
+
+        if ($mapsLink === '') {
+            $error = 'Google Maps link is required.';
+        } elseif (
+            !filter_var($mapsLink, FILTER_VALIDATE_URL)
+            || !preg_match('~^https?://([a-z0-9-]+\.)*(google\.[a-z.]+|goo\.gl)/~i', $mapsLink)
+        ) {
+            $error = 'Please paste a valid Google Maps link (e.g. https://maps.app.goo.gl/...).';
+        } else {
+            $db->query(
+                'UPDATE restaurants SET google_maps_url = :u WHERE id = :id',
+                ['u' => $mapsLink, 'id' => $restaurant['id']]
+            );
+            $restaurant['google_maps_url'] = $mapsLink;
+            $success = 'Google Maps link updated.';
+        }
+    }
+
     if ($action === 'update_promo') {
         $active  = isset($_POST['promo_active']) ? 1 : 0;
         $text    = trim($_POST['promo_text'] ?? '');
@@ -256,11 +279,111 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
+    if ($action === 'update_services') {
+        $dineIn  = isset($_POST['service_dine_in']) ? 1 : 0;
+        $take    = isset($_POST['service_takeaway']) ? 1 : 0;
+        $deliver = isset($_POST['service_delivery']) ? 1 : 0;
+
+        if ($dineIn + $take + $deliver === 0) {
+            $error = 'Keep at least one order type enabled.';
+        } else {
+            $db->query(
+                'UPDATE restaurants
+                 SET service_dine_in = :di, service_takeaway = :tk, service_delivery = :dl
+                 WHERE id = :id',
+                ['di' => $dineIn, 'tk' => $take, 'dl' => $deliver, 'id' => $restaurant['id']]
+            );
+            $restaurant['service_dine_in']  = $dineIn;
+            $restaurant['service_takeaway'] = $take;
+            $restaurant['service_delivery'] = $deliver;
+            $success = 'Order types updated.';
+        }
+    }
+
+    if ($action === 'update_reviews') {
+        $reviewsOn = ((string)($_POST['reviews_enabled'] ?? '0') === '1') ? 1 : 0;
+        $db->query(
+            'UPDATE restaurants SET reviews_enabled = :re WHERE id = :id',
+            ['re' => $reviewsOn, 'id' => $restaurant['id']]
+        );
+        $restaurant['reviews_enabled'] = $reviewsOn;
+        $success = $reviewsOn ? 'Guest reviews enabled.' : 'Guest reviews disabled.';
+    }
+
+    if ($action === 'save_ad') {
+        $adId   = (int)($_POST['ad_id'] ?? 0);
+        $title  = mb_substr(trim((string)($_POST['ad_title'] ?? '')), 0, 120, 'UTF-8');
+        $body   = mb_substr(trim((string)($_POST['ad_body'] ?? '')), 0, 255, 'UTF-8');
+        $image  = trim((string)($_POST['ad_image'] ?? ''));
+        $link   = dm_safe_url((string)($_POST['ad_link'] ?? ''));
+        $button = mb_substr(trim((string)($_POST['ad_button'] ?? '')), 0, 40, 'UTF-8');
+        $active = isset($_POST['ad_active']) ? 1 : 0;
+
+        if ($image !== '' && !preg_match('#^(https?://|/)#i', $image)) {
+            $image = '';
+        }
+        if ($title === '' && $body === '' && $image === '') {
+            $error = 'Add a title, text or image for the ad.';
+        } elseif ($adId > 0) {
+            $db->query(
+                'UPDATE restaurant_ads
+                 SET title = :t, body = :b, image_url = :img, link_url = :lk, button_text = :bt, is_active = :ac
+                 WHERE id = :id AND restaurant_id = :rid',
+                ['t' => $title, 'b' => $body, 'img' => $image, 'lk' => $link, 'bt' => $button, 'ac' => $active, 'id' => $adId, 'rid' => $restaurant['id']]
+            );
+            $success = 'Ad updated.';
+        } else {
+            $db->insert(
+                'INSERT INTO restaurant_ads (restaurant_id, title, body, image_url, link_url, button_text, is_active)
+                 VALUES (:rid, :t, :b, :img, :lk, :bt, :ac)',
+                ['rid' => $restaurant['id'], 't' => $title, 'b' => $body, 'img' => $image, 'lk' => $link, 'bt' => $button, 'ac' => $active]
+            );
+            $success = 'Ad added.';
+        }
+    }
+
+    if ($action === 'delete_ad') {
+        $adId = (int)($_POST['ad_id'] ?? 0);
+        if ($adId > 0) {
+            $db->query(
+                'DELETE FROM restaurant_ads WHERE id = :id AND restaurant_id = :rid',
+                ['id' => $adId, 'rid' => $restaurant['id']]
+            );
+            $success = 'Ad removed.';
+        }
+    }
+
+    if ($action === 'toggle_ad') {
+        $adId = (int)($_POST['ad_id'] ?? 0);
+        if ($adId > 0) {
+            $db->query(
+                'UPDATE restaurant_ads SET is_active = IF(is_active = 1, 0, 1)
+                 WHERE id = :id AND restaurant_id = :rid',
+                ['id' => $adId, 'rid' => $restaurant['id']]
+            );
+            $success = 'Ad visibility updated.';
+        }
+    }
+
     if ($action === 'signout') {
         session_destroy();
         header('Location: /login');
         exit;
     }
+}
+
+// ── Fetch ads for the Ads manager ──────────────────────
+$adsList = [];
+try {
+    $adsList = $db->fetchAll(
+        'SELECT id, title, body, image_url, link_url, button_text, is_active
+         FROM restaurant_ads
+         WHERE restaurant_id = :rid
+         ORDER BY sort_order ASC, id ASC',
+        ['rid' => $restaurant['id']]
+    );
+} catch (Throwable $e) {
+    $adsList = [];
 }
 
 // ── Theme mapping ──────────────────────────────────────
@@ -293,7 +416,6 @@ $activeNav = 'Settings';
 $host = $_SERVER['HTTP_HOST'] ?? 'localhost:8000';
 $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
 $baseURL   = $scheme . '://' . $host . '/' . $restaurant['slug'];
-$mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -303,6 +425,7 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Settings</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -572,6 +695,141 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                 </form>
             </div>
 
+            <!-- ═══════ CARD: Order types & reviews ═══════ -->
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                <h2 class="text-sm font-bold text-gray-900 mb-1">Order types &amp; guest reviews</h2>
+                <p class="text-xs text-gray-500 mb-5">Choose how customers can order from your public menu, and whether guests can leave reviews.</p>
+
+                <form method="POST" action="">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="action" value="update_services">
+                    <div class="space-y-3">
+                        <label class="flex items-center justify-between gap-4 rounded-xl border border-gray-200 px-4 py-3 cursor-pointer">
+                            <span>
+                                <span class="block text-sm font-medium text-gray-800">Dine-in</span>
+                                <span class="block text-[11px] text-gray-400">Guests at a table order to their table</span>
+                            </span>
+                            <input type="checkbox" name="service_dine_in" value="1" class="h-5 w-5 rounded border-gray-300" style="accent-color:#111827" <?= (int)($restaurant['service_dine_in'] ?? 1) === 1 ? 'checked' : '' ?>>
+                        </label>
+                        <label class="flex items-center justify-between gap-4 rounded-xl border border-gray-200 px-4 py-3 cursor-pointer">
+                            <span>
+                                <span class="block text-sm font-medium text-gray-800">Takeaway</span>
+                                <span class="block text-[11px] text-gray-400">Pick up at the counter</span>
+                            </span>
+                            <input type="checkbox" name="service_takeaway" value="1" class="h-5 w-5 rounded border-gray-300" style="accent-color:#111827" <?= (int)($restaurant['service_takeaway'] ?? 1) === 1 ? 'checked' : '' ?>>
+                        </label>
+                        <label class="flex items-center justify-between gap-4 rounded-xl border border-gray-200 px-4 py-3 cursor-pointer">
+                            <span>
+                                <span class="block text-sm font-medium text-gray-800">Delivery</span>
+                                <span class="block text-[11px] text-gray-400">Address and phone required at checkout</span>
+                            </span>
+                            <input type="checkbox" name="service_delivery" value="1" class="h-5 w-5 rounded border-gray-300" style="accent-color:#111827" <?= (int)($restaurant['service_delivery'] ?? 1) === 1 ? 'checked' : '' ?>>
+                        </label>
+                    </div>
+                    <button type="submit" class="mt-4 bg-[#111827] text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 transition">
+                        Save order types
+                    </button>
+                </form>
+
+                <form method="POST" action="" class="mt-5 pt-5 border-t border-gray-100">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="action" value="update_reviews">
+                    <div class="flex items-center justify-between gap-4">
+                        <div>
+                            <span class="text-sm font-medium text-gray-700">Guest reviews</span>
+                            <p class="text-[11px] text-gray-400 mt-0.5">Show ratings and let guests submit a review from the menu</p>
+                        </div>
+                        <input type="hidden" name="reviews_enabled" value="0">
+                        <input type="checkbox" name="reviews_enabled" value="1" class="h-5 w-5 rounded border-gray-300" style="accent-color:#111827" <?= (int)($restaurant['reviews_enabled'] ?? 1) === 1 ? 'checked' : '' ?>>
+                    </div>
+                    <button type="submit" class="mt-4 bg-[#111827] text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 transition">
+                        Save reviews setting
+                    </button>
+                </form>
+            </div>
+
+            <!-- ═══════ CARD: Banner ads ═══════ -->
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                <h2 class="text-sm font-bold text-gray-900 mb-1">Banner ads</h2>
+                <p class="text-xs text-gray-500 mb-5">Promotional slides shown on your public menu. Add a title, text or image — no ad shown when this list is empty.</p>
+
+                <?php if (empty($adsList)): ?>
+                    <p class="text-sm text-gray-400 mb-5">No ads yet. Add your first one below.</p>
+                <?php else: ?>
+                    <div class="space-y-3 mb-6">
+                        <?php foreach ($adsList as $ad): ?>
+                            <div class="rounded-xl border border-gray-200 p-4">
+                                <div class="flex items-start justify-between gap-3">
+                                    <div class="min-w-0">
+                                        <p class="text-sm font-semibold text-gray-900 truncate"><?= htmlspecialchars($ad['title'] !== '' ? $ad['title'] : ($ad['body'] !== '' ? $ad['body'] : 'Image ad'), ENT_QUOTES, 'UTF-8') ?></p>
+                                        <p class="text-[11px] text-gray-400 mt-0.5">
+                                            <?= (int)$ad['is_active'] === 1 ? 'Visible' : 'Hidden' ?>
+                                            <?= $ad['image_url'] !== '' ? ' · with image' : '' ?>
+                                            <?= $ad['link_url'] !== '' ? ' · with link' : '' ?>
+                                        </p>
+                                    </div>
+                                    <div class="flex items-center gap-2 flex-none">
+                                        <form method="POST" action="">
+                                            <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="action" value="toggle_ad">
+                                            <input type="hidden" name="ad_id" value="<?= (int)$ad['id'] ?>">
+                                            <button type="submit" class="text-[11px] font-semibold border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition">
+                                                <?= (int)$ad['is_active'] === 1 ? 'Hide' : 'Show' ?>
+                                            </button>
+                                        </form>
+                                        <form method="POST" action="" onsubmit="return confirm('Delete this ad?');">
+                                            <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="action" value="delete_ad">
+                                            <input type="hidden" name="ad_id" value="<?= (int)$ad['id'] ?>">
+                                            <button type="submit" class="text-[11px] font-semibold border border-red-200 text-red-600 rounded-lg px-3 py-1.5 hover:bg-red-50 transition">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                                <details class="mt-3">
+                                    <summary class="text-[11px] font-semibold text-gray-500 cursor-pointer select-none">Edit</summary>
+                                    <form method="POST" action="" class="mt-3 space-y-2">
+                                        <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="action" value="save_ad">
+                                        <input type="hidden" name="ad_id" value="<?= (int)$ad['id'] ?>">
+                                        <input type="text" name="ad_title" maxlength="120" value="<?= htmlspecialchars((string)$ad['title'], ENT_QUOTES, 'UTF-8') ?>" placeholder="Title" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                                        <input type="text" name="ad_body" maxlength="255" value="<?= htmlspecialchars((string)$ad['body'], ENT_QUOTES, 'UTF-8') ?>" placeholder="Short text" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                                        <input type="text" name="ad_image" maxlength="500" value="<?= htmlspecialchars((string)$ad['image_url'], ENT_QUOTES, 'UTF-8') ?>" placeholder="Image URL (/uploads/... or https://...)" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                                        <div class="grid grid-cols-2 gap-2">
+                                            <input type="text" name="ad_link" maxlength="500" value="<?= htmlspecialchars((string)$ad['link_url'], ENT_QUOTES, 'UTF-8') ?>" placeholder="Link URL (optional)" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                                            <input type="text" name="ad_button" maxlength="40" value="<?= htmlspecialchars((string)$ad['button_text'], ENT_QUOTES, 'UTF-8') ?>" placeholder="Button label" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                                        </div>
+                                        <label class="flex items-center gap-2 text-xs text-gray-600">
+                                            <input type="checkbox" name="ad_active" value="1" class="h-4 w-4 rounded border-gray-300" style="accent-color:#111827" <?= (int)$ad['is_active'] === 1 ? 'checked' : '' ?>>
+                                            Visible on menu
+                                        </label>
+                                        <button type="submit" class="bg-[#111827] text-white text-xs font-semibold rounded-lg px-4 py-2 hover:bg-gray-800 transition">Save ad</button>
+                                    </form>
+                                </details>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+
+                <form method="POST" action="" class="rounded-xl border border-gray-200 p-4 space-y-2">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="action" value="save_ad">
+                    <input type="hidden" name="ad_id" value="0">
+                    <p class="text-xs font-semibold text-gray-700">Add a new ad</p>
+                    <input type="text" name="ad_title" maxlength="120" placeholder="Title (e.g. Weekend brunch)" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                    <input type="text" name="ad_body" maxlength="255" placeholder="Short text" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                    <input type="text" name="ad_image" maxlength="500" placeholder="Image URL (/uploads/... or https://...)" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                    <div class="grid grid-cols-2 gap-2">
+                        <input type="text" name="ad_link" maxlength="500" placeholder="Link URL (optional)" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                        <input type="text" name="ad_button" maxlength="40" placeholder="Button label" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900">
+                    </div>
+                    <label class="flex items-center gap-2 text-xs text-gray-600">
+                        <input type="checkbox" name="ad_active" value="1" checked class="h-4 w-4 rounded border-gray-300" style="accent-color:#111827">
+                        Visible on menu
+                    </label>
+                    <button type="submit" class="bg-[#111827] text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 transition">Add ad</button>
+                </form>
+            </div>
+
             <!-- ═══════ CARD: Auto Load ═══════ -->
             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6" id="auto-load-card">
                 <h2 class="text-sm font-bold text-gray-900 mb-1">Auto Load</h2>
@@ -740,16 +998,30 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
                     </a>
                 </div>
 
-                <div class="flex items-center gap-3">
-                    <div class="flex-1 bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm text-gray-500 truncate">
-                        <?= $mapsURL ?>
+                <form method="POST" action="" class="mt-4 pt-4 border-t border-gray-100">
+                    <input type="hidden" name="_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="action" value="update_google_maps">
+                    <label class="block text-xs font-semibold text-gray-700 mb-1.5" for="google_maps_url">Google Maps link <span class="text-red-500">*</span></label>
+                    <p class="text-[11px] text-gray-400 mb-2">Paste your restaurant's Google Maps link. This field is required.</p>
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <input type="url" id="google_maps_url" name="google_maps_url" required
+                               value="<?= htmlspecialchars((string)($restaurant['google_maps_url'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                               placeholder="https://maps.app.goo.gl/..."
+                               class="flex-1 min-w-0 rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent transition">
+                        <div class="flex gap-2 flex-none">
+                            <button type="button" id="use-current-location"
+                                    class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 border border-gray-300 bg-white text-gray-700 text-sm font-medium rounded-xl px-4 py-2.5 hover:bg-gray-50 active:scale-[.98] transition disabled:opacity-60 disabled:cursor-wait">
+                                <svg id="geo-icon" class="w-4 h-4 flex-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2v2m0 16v2M2 12h2m16 0h2M12 8a4 4 0 100 8 4 4 0 000-8zm0-4a8 8 0 100 16 8 8 0 000-16z"/></svg>
+                                <svg id="geo-spinner" class="w-4 h-4 flex-none hidden animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"/></svg>
+                                <span id="geo-btn-label">Use current location</span>
+                            </button>
+                            <button type="submit" class="flex-1 sm:flex-none bg-[#111827] text-white text-sm font-semibold rounded-xl px-6 py-2.5 hover:bg-gray-800 active:scale-[.98] transition whitespace-nowrap">
+                                Save link
+                            </button>
+                        </div>
                     </div>
-                    <a href="<?= $mapsURL ?>" target="_blank"
-                       class="flex-none inline-flex items-center gap-1.5 border border-gray-300 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                        Open
-                    </a>
-                </div>
+                    <p id="geo-message" class="hidden text-xs mt-2"></p>
+                </form>
             </div>
 
             <!-- ═══════ CARD: Menu items ═══════ -->
@@ -789,6 +1061,59 @@ $mapsURL   = 'https://maps.google.com/?q=' . urlencode($restaurant['address']);
             msgEl.textContent = msg;
             el.classList.add('show');
             toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 2500);
+        }
+
+        /* ── Google Maps: use current location ── */
+        var geoBtn    = document.getElementById('use-current-location');
+        var geoInput  = document.getElementById('google_maps_url');
+        var geoIcon   = document.getElementById('geo-icon');
+        var geoSpin   = document.getElementById('geo-spinner');
+        var geoLabel  = document.getElementById('geo-btn-label');
+        var geoMsg    = document.getElementById('geo-message');
+        if (geoBtn && geoInput) {
+            var setGeoState = function (loading) {
+                geoBtn.disabled = loading;
+                if (geoIcon) geoIcon.classList.toggle('hidden', loading);
+                if (geoSpin) geoSpin.classList.toggle('hidden', !loading);
+                if (geoLabel) geoLabel.textContent = loading ? 'Locating…' : 'Use current location';
+            };
+            var setGeoMessage = function (text, isError) {
+                if (!geoMsg) return;
+                if (!text) { geoMsg.classList.add('hidden'); geoMsg.textContent = ''; return; }
+                geoMsg.textContent = text;
+                geoMsg.classList.remove('hidden');
+                geoMsg.classList.toggle('text-red-500', !!isError);
+                geoMsg.classList.toggle('text-green-600', !isError);
+            };
+            geoBtn.addEventListener('click', function () {
+                setGeoMessage('', false);
+                if (!('geolocation' in navigator)) {
+                    setGeoMessage('Geolocation is not supported by this browser.', true);
+                    return;
+                }
+                setGeoState(true);
+                navigator.geolocation.getCurrentPosition(
+                    function (pos) {
+                        var lat = Number(pos.coords.latitude).toFixed(6);
+                        var lng = Number(pos.coords.longitude).toFixed(6);
+                        geoInput.value = 'https://www.google.com/maps?q=' + lat + ',' + lng;
+                        geoInput.dispatchEvent(new Event('input', { bubbles: true }));
+                        setGeoState(false);
+                        setGeoMessage('Current location added. Click Save link to apply.', false);
+                        showToast('Current location detected');
+                    },
+                    function (err) {
+                        setGeoState(false);
+                        var msg = 'Unable to get your current location.';
+                        if (err && err.code === 1) msg = 'Location permission denied. Please allow location access and try again.';
+                        else if (err && err.code === 2) msg = 'Current location unavailable. Please check your connection and try again.';
+                        else if (err && err.code === 3) msg = 'Location request timed out. Please try again.';
+                        setGeoMessage(msg, true);
+                    },
+                    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+                );
+            });
+            geoInput.addEventListener('input', function () { setGeoMessage('', false); });
         }
 
         var channelInput = document.getElementById('order_channel_input');

@@ -8,10 +8,12 @@
 session_start();
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/config/locales.php';
+require_once __DIR__ . '/config/schema.php';
 
 if (empty($_SESSION['user_id'])) { header('Location: /login'); exit; }
 
 $db = Database::getInstance();
+dm_ensure_schema($db);
 $restaurant = $db->fetchOne('SELECT * FROM restaurants WHERE user_id = :uid LIMIT 1', ['uid' => (int)$_SESSION['user_id']]);
 
 if (!$restaurant) {
@@ -49,6 +51,7 @@ $activeNav = 'Live Preview';
     <meta name="robots" content="noindex, nofollow">
     <title>DearMenu – Dashboard</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <?php require __DIR__ . '/assets/skeleton_boot.php'; ?>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -150,6 +153,14 @@ $activeNav = 'Live Preview';
         .ph-card-line { width:20px; height:1.5px; border-radius:2px; background:linear-gradient(90deg, <?= $themeHex ?>80, transparent); margin:3px 0 0; }
         .ph-card-sub { font-size:8px; color:#999; line-height:1.3; margin-top:3px;
             display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+
+        .ph-best { display:inline-flex; align-items:center; gap:1px; padding:1.5px 4px; border-radius:999px; background:linear-gradient(135deg,#F59E0B,#F97316); color:#fff; font-family:'Inter',system-ui,sans-serif; font-size:5.5px; font-weight:800; letter-spacing:.03em; line-height:1.1; white-space:nowrap; box-shadow:0 2px 6px rgba(245,158,11,.35); flex-shrink:0; }
+        .ph-sizes { display:inline-flex; align-items:center; gap:2px; margin-top:3px; }
+        .ph-sizes.hidden { display:none !important; }
+        .ph-size { display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:14px; padding:0 4.5px; border-radius:999px; border:1px solid #EAE4DD; background:rgba(255,255,255,.78); color:#9A9087; font-family:'Inter',system-ui,sans-serif; font-size:6.5px; font-weight:800; letter-spacing:.02em; line-height:1; }
+        .ph-size.active { background:<?= $themeHex ?>; border-color:<?= $themeHex ?>; color:#fff; box-shadow:0 1px 4px <?= $themeHex ?>38; }
+        button.ph-size { cursor:pointer; -webkit-tap-highlight-color:transparent; transition:all .15s ease; }
+        button.ph-size:active { transform:scale(.92); }
 
         .ph-card-foot { margin-top:auto; padding-top:5px; display:flex; align-items:flex-end; justify-content:space-between; gap:4px; }
 
@@ -299,10 +310,8 @@ $activeNav = 'Live Preview';
             <!-- iPhone Frame (responsive) -->
             <div class="phone-frame relative flex-shrink-0" style="filter: drop-shadow(0 8px 30px rgba(0,0,0,0.15));">
                 <div class="absolute inset-0 bg-black rounded-[38px] p-[8px] shadow-2xl border-[2.5px] border-gray-800">
-                    <!-- Dynamic Island -->
-                    <div class="absolute top-2 left-1/2 -translate-x-1/2 w-[80px] h-[20px] bg-black rounded-full z-10"></div>
                     <!-- Screen -->
-                    <div class="phone-screen bg-[#FAF7F5] h-full rounded-[30px] overflow-y-auto relative">
+                    <div class="phone-screen bg-[#FAF7F5] h-full rounded-[30px] overflow-y-auto relative hidden">
 
                         <!-- Hero -->
                         <div class="relative px-3 pt-8 pb-4" style="background:linear-gradient(165deg, <?= $themeHex ?> 0%, <?= $themeHex ?>bb 50%, <?= $themeHex ?>77 100%)">
@@ -367,11 +376,31 @@ $activeNav = 'Live Preview';
                                     <div class="ph-cat-line"></div>
                                     <div class="px-2.5 mt-1.5 space-y-1.5">
                                     <?php foreach ($catItems as $item): ?>
-                                        <?php $hasImg = !empty($item['image_url']); ?>
+                                        <?php
+                                        $hasImg = !empty($item['image_url']);
+                                        $isBest = (int)($item['is_bestseller'] ?? 0) === 1;
+                                        $szObj = [];
+                                        if (!empty($item['sizes_json'])) {
+                                            $decodedSizes = json_decode((string)$item['sizes_json'], true);
+                                            if (is_array($decodedSizes)) {
+                                                foreach (['S', 'M', 'L'] as $szK) {
+                                                    $szEntry = $decodedSizes[$szK] ?? null;
+                                                    if (is_array($szEntry) && !empty($szEntry['available']) && (float)($szEntry['price'] ?? 0) > 0) {
+                                                        $szObj[$szK] = ['price' => (float)$szEntry['price'], 'available' => 1];
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        $szKeys = array_keys($szObj);
+                                        $selectedSize = $szKeys[0] ?? '';
+                                        $displayPrice = $selectedSize !== '' ? (float)$szObj[$selectedSize]['price'] : (float)$item['price'];
+                                        ?>
                                         <div class="ph-card"
                                              data-id="<?= (int)$item['id'] ?>"
                                              data-name="<?= htmlspecialchars($item['name'], ENT_QUOTES, 'UTF-8') ?>"
-                                             data-price="<?= (float)$item['price'] ?>">
+                                             data-price="<?= (float)$item['price'] ?>"
+                                             data-item-sizes="<?= htmlspecialchars(json_encode((object)$szObj), ENT_QUOTES, 'UTF-8') ?>"
+                                             data-selected-size="<?= htmlspecialchars($selectedSize, ENT_QUOTES, 'UTF-8') ?>">
                                             <div class="ph-card-img">
                                                 <?php if ($hasImg): ?>
                                                     <img src="<?= htmlspecialchars($item['image_url'], ENT_QUOTES, 'UTF-8') ?>" alt="" loading="lazy">
@@ -383,16 +412,31 @@ $activeNav = 'Live Preview';
                                             </div>
                                             <div class="ph-card-body">
                                                 <div>
-                                                    <p class="ph-card-title"><?= htmlspecialchars($item['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                    <div class="flex items-start justify-between gap-1">
+                                                        <p class="ph-card-title"><?= htmlspecialchars($item['name'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                        <?php if ($isBest): ?><span class="ph-best">★ BESTSELLER</span><?php endif; ?>
+                                                    </div>
                                                     <div class="ph-card-line"></div>
-                                                    <?php if (!empty($item['portion_info'])): ?>
-                                                        <p class="ph-card-sub"><?= htmlspecialchars($item['portion_info'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                    <?php $itemSub = trim((string)($item['description'] ?? '')) !== '' ? (string)$item['description'] : (string)($item['portion_info'] ?? ''); ?>
+                                                    <?php if ($itemSub !== ''): ?>
+                                                        <p class="ph-card-sub"><?= htmlspecialchars($itemSub, ENT_QUOTES, 'UTF-8') ?></p>
+                                                    <?php endif; ?>
+                                                    <?php if ($szKeys): ?>
+                                                        <div class="ph-sizes" role="group" aria-label="Size">
+                                                            <?php foreach ($szKeys as $sIdx => $szK): ?>
+                                                                <button type="button" class="ph-size ph-size-btn<?= $sIdx === 0 ? ' active' : '' ?>"
+                                                                        data-ph-size="<?= htmlspecialchars((string)$szK, ENT_QUOTES, 'UTF-8') ?>"
+                                                                        data-price="<?= (float)$szObj[$szK]['price'] ?>">
+                                                                    <?= htmlspecialchars((string)$szK, ENT_QUOTES, 'UTF-8') ?>
+                                                                </button>
+                                                            <?php endforeach; ?>
+                                                        </div>
                                                     <?php endif; ?>
                                                 </div>
                                                 <div class="ph-card-foot">
                                                     <div class="ph-price">
                                                         <span class="sym"><?= htmlspecialchars($sym, ENT_QUOTES, 'UTF-8') ?></span>
-                                                        <span class="val"><?= number_format((float)$item['price'], 0) ?></span>
+                                                        <span class="val"><?= number_format($displayPrice, 0) ?></span>
                                                     </div>
                                                     <div class="ph-action-wrap">
                                                         <button type="button" class="ph-btn-add" style="background:<?= $themeHex ?>">
@@ -415,6 +459,13 @@ $activeNav = 'Live Preview';
                         </div>
 
                     </div><!-- /screen -->
+
+                    <!-- Live public menu (same interface as /{slug}) -->
+                    <div class="relative h-full w-full rounded-[30px] overflow-hidden bg-[#fdfbf8]" id="previewWrap" data-preview-wrap>
+                        <iframe src="/public_menu.php?slug=<?= rawurlencode((string)($restaurant['slug'] ?? '')) ?>&embed=1"
+                                title="Live menu preview" loading="eager"
+                                class="block w-full h-full border-0"></iframe>
+                    </div>
 
                     <!-- Cart float (inside phone) -->
                     <div id="ph-cart-float" class="ph-cart-float">
@@ -453,14 +504,73 @@ $activeNav = 'Live Preview';
     const phCartPl = document.getElementById('ph-cart-pl');
     const phCartTotal = document.getElementById('ph-cart-total');
 
+    function phGetSizes(card) {
+        try {
+            const parsed = JSON.parse(card.dataset.itemSizes || '{}');
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (err) {
+            return {};
+        }
+    }
+    function phSelectedSize(card) {
+        return card.dataset.selectedSize || '';
+    }
+    function phSelectedPrice(card) {
+        const size = phSelectedSize(card);
+        if (size) {
+            const entry = phGetSizes(card)[size];
+            if (entry && Number(entry.price) > 0) return Number(entry.price);
+        }
+        const base = parseFloat(card.dataset.price);
+        return isFinite(base) ? base : 0;
+    }
+    function phKey(id, size) {
+        return size ? `${id}:${size}` : String(id);
+    }
+    function phAddButtonHtml() {
+        return `<button type="button" class="ph-btn-add" style="background:${theme}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg> Add</button>`;
+    }
+    function phStepperHtml(qty) {
+        return `<div class="ph-stepper"><button data-action="dec">&minus;</button><span class="ph-qnum">${qty}</span><button data-action="inc">+</button></div>`;
+    }
+    function phUpdateAction(card) {
+        if (!card) return;
+        const wrap = card.querySelector('.ph-action-wrap');
+        if (!wrap) return;
+        const key = phKey(card.dataset.id, phSelectedSize(card));
+        const line = cart[key];
+        wrap.innerHTML = line ? phStepperHtml(line.qty) : phAddButtonHtml();
+    }
+
+    // ── Size selection ────────────────────────────
+    phoneEl.addEventListener('click', e => {
+        const sizeBtn = e.target.closest('.ph-size-btn');
+        if (!sizeBtn) return;
+        const card = sizeBtn.closest('.ph-card');
+        if (!card) return;
+        const size = sizeBtn.dataset.phSize || '';
+        const sizes = phGetSizes(card);
+        if (!sizes[size]) return;
+        card.dataset.selectedSize = size;
+        card.querySelectorAll('.ph-size-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.phSize === size);
+        });
+        const valEl = card.querySelector('.ph-price .val');
+        if (valEl) valEl.textContent = phSelectedPrice(card).toFixed(0);
+        phUpdateAction(card);
+    });
+
     phoneEl.addEventListener('click', e => {
         const btn = e.target.closest('.ph-btn-add');
         if (!btn) return;
         const card = btn.closest('.ph-card');
-        const id = card.dataset.id, name = card.dataset.name, price = parseFloat(card.dataset.price);
-        cart[id] ? cart[id].qty++ : (cart[id] = { name, price, qty: 1 });
-        const wrap = btn.closest('.ph-action-wrap') || btn.parentElement;
-        wrap.innerHTML = `<div class="ph-stepper"><button data-action="dec">&minus;</button><span class="ph-qnum">${cart[id].qty}</span><button data-action="inc">+</button></div>`;
+        if (!card) return;
+        const id = card.dataset.id, name = card.dataset.name;
+        const size = phSelectedSize(card);
+        const price = phSelectedPrice(card);
+        const key = phKey(id, size);
+        cart[key] ? cart[key].qty++ : (cart[key] = { name, price, size: size || null, qty: 1 });
+        phUpdateAction(card);
         renderCart();
     });
 
@@ -468,20 +578,18 @@ $activeNav = 'Live Preview';
         const btn = e.target.closest('[data-action]');
         if (!btn) return;
         const action = btn.dataset.action;
+        if (action !== 'inc' && action !== 'dec') return;
         const card = btn.closest('.ph-card');
-        const id = card.dataset.id;
-        if (action === 'inc') { cart[id].qty++; }
-        else if (action === 'dec') {
-            cart[id].qty--;
-            if (cart[id].qty <= 0) {
-                delete cart[id];
-                const wrap = card.querySelector('.ph-action-wrap');
-                if (wrap) wrap.innerHTML = `<button type="button" class="ph-btn-add" style="background:${theme}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg> Add</button>`;
-                renderCart(); return;
-            }
+        if (!card) return;
+        const key = phKey(card.dataset.id, phSelectedSize(card));
+        if (!cart[key]) return;
+        if (action === 'inc') {
+            cart[key].qty++;
+        } else {
+            cart[key].qty--;
+            if (cart[key].qty <= 0) delete cart[key];
         }
-        const numEl = card.querySelector('.ph-qnum');
-        if (numEl) numEl.textContent = cart[id].qty;
+        phUpdateAction(card);
         renderCart();
     });
 
@@ -508,6 +616,28 @@ $activeNav = 'Live Preview';
 })();
 </script>
 
+<script>
+(() => {
+    function fitPreview() {
+        document.querySelectorAll('[data-preview-wrap]').forEach(wrap => {
+            const frame = wrap.querySelector('iframe');
+            if (!frame) return;
+            const w = wrap.clientWidth, h = wrap.clientHeight;
+            if (!w || !h) return;
+            const vw = 390, scale = w / vw;
+            frame.style.width = vw + 'px';
+            frame.style.height = Math.round(h / scale) + 'px';
+            frame.style.transformOrigin = 'top left';
+            frame.style.transform = 'scale(' + scale + ')';
+        });
+    }
+    window.addEventListener('resize', fitPreview);
+    window.addEventListener('load', fitPreview);
+    document.addEventListener('DOMContentLoaded', fitPreview);
+    fitPreview();
+    setTimeout(fitPreview, 200);
+})();
+</script>
 <script>
 function toggleSidebar() {
     document.getElementById('sidebar-overlay').classList.toggle('open');
